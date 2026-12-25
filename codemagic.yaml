@@ -1,0 +1,736 @@
+workflows:
+  my-bills-debug:
+    name: My-bills Debug APK
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 21
+      groups:
+        - my_bills_firebase
+        - my_bills_debug_signing
+      vars:
+        APP_ID: "com.aistudio.fawateeri.kzmpxr"
+        EXPECTED_VERSION_NAME: "1.0"
+        EXPECTED_VERSION_CODE: "1"
+        EXPECTED_MIN_SDK: "24"
+        EXPECTED_TARGET_SDK: "37"
+        REQUIRED_PLATFORM: "platforms;android-37"
+        REQUIRED_BUILD_TOOLS: "build-tools;36.0.0"
+        EXPECTED_WRAPPER_JAR_SHA256: "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13"
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+    scripts:
+      - name: Detect Android SDK, install missing SDK packages, and verify toolchain
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: Android SDK not found via ANDROID_SDK_ROOT or ANDROID_HOME." >&2
+            exit 1
+          fi
+          echo "Detected Android SDK at: $SDK_ROOT"
+
+          if [ -n "${CM_ENV:-}" ]; then
+            {
+              echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+              echo "ANDROID_HOME=$SDK_ROOT"
+            } >> "$CM_ENV"
+          fi
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export ANDROID_HOME="$SDK_ROOT"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager "$SDK_ROOT/tools/bin/sdkmanager"; do
+              if [ -x "$candidate" ]; then
+                SDKMANAGER="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+
+          MISSING_PACKAGES=()
+          if [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+            MISSING_PACKAGES+=("$REQUIRED_PLATFORM")
+          fi
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt2" ]; then
+            MISSING_PACKAGES+=("$REQUIRED_BUILD_TOOLS")
+          fi
+
+          if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+            if [ -z "$SDKMANAGER" ]; then
+              echo "ERROR: sdkmanager not found; cannot install missing packages: ${MISSING_PACKAGES[*]}" >&2
+              exit 1
+            fi
+            echo "Installing missing Android SDK packages: ${MISSING_PACKAGES[*]}"
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${MISSING_PACKAGES[@]}"
+          else
+            echo "Required Android SDK packages are already installed."
+          fi
+
+          echo "=== Verifying JDK ==="
+          java -version
+          JAVA_SPEC_VERSION="$(java -XshowSettings:properties -version 2>&1 | awk '/java.specification.version/ {print $3; exit}')"
+          if [ "$JAVA_SPEC_VERSION" != "21" ]; then
+            echo "ERROR: Expected JDK 21, detected Java $JAVA_SPEC_VERSION." >&2
+            exit 1
+          fi
+
+          echo "=== Verifying Gradle Wrapper ==="
+          if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ] || [ ! -f ./gradle/wrapper/gradle-wrapper.properties ]; then
+            echo "ERROR: Required Gradle Wrapper files are missing." >&2
+            exit 1
+          fi
+          chmod +x ./gradlew
+
+          if command -v shasum >/dev/null 2>&1; then
+            ACTUAL_WRAPPER_SHA256="$(shasum -a 256 gradle/wrapper/gradle-wrapper.jar | awk '{print $1}')"
+          else
+            ACTUAL_WRAPPER_SHA256="$(sha256sum gradle/wrapper/gradle-wrapper.jar | awk '{print $1}')"
+          fi
+          if [ "$ACTUAL_WRAPPER_SHA256" != "$EXPECTED_WRAPPER_JAR_SHA256" ]; then
+            echo "ERROR: gradle-wrapper.jar SHA-256 mismatch. Expected $EXPECTED_WRAPPER_JAR_SHA256, got $ACTUAL_WRAPPER_SHA256." >&2
+            exit 1
+          fi
+          echo "Verified gradle-wrapper.jar SHA-256: $ACTUAL_WRAPPER_SHA256"
+
+          ./gradlew --version --no-daemon --console=plain
+
+          echo "=== Verifying Android SDK & Build Tools ==="
+          if [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+            echo "ERROR: Android platform 37 (android.jar) is missing after SDK setup." >&2
+            exit 1
+          fi
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt2" ]; then
+            echo "ERROR: Android build-tools 36.0.0 (apksigner/aapt2) missing after SDK setup." >&2
+            exit 1
+          fi
+          "$SDK_ROOT/build-tools/36.0.0/apksigner" version
+          "$SDK_ROOT/build-tools/36.0.0/aapt2" version
+
+      - name: Restore and validate Firebase configuration
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          if [ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "ERROR: Missing GOOGLE_SERVICES_JSON_BASE64 in Codemagic environment group 'my_bills_firebase'." >&2
+            echo "Configure the real Firebase app/google-services.json (base64-encoded) in Codemagic before running this workflow." >&2
+            exit 1
+          fi
+
+          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            echo "ERROR: Missing app/src/main/res/values/firebase_applet_config.xml with named Firestore database ID." >&2
+            exit 1
+          fi
+
+          umask 077
+          python3 - <<'PYEOF'
+          import base64
+          import json
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          raw_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").strip()
+          expected_app_id = os.environ["APP_ID"]
+          output_path = "app/google-services.json"
+
+          try:
+              decoded = base64.b64decode(raw_b64, validate=False)
+          except Exception as exc:
+              sys.stderr.write(f"ERROR: Failed to base64-decode GOOGLE_SERVICES_JSON_BASE64: {exc}\n")
+              sys.exit(1)
+
+          try:
+              data = json.loads(decoded.decode("utf-8"))
+          except Exception as exc:
+              sys.stderr.write(f"ERROR: Restored google-services.json is not valid JSON: {exc}\n")
+              sys.exit(1)
+
+          if not isinstance(data, dict):
+              sys.stderr.write("ERROR: google-services.json root must be a JSON object.\n")
+              sys.exit(1)
+
+          project_id = (data.get("project_info") or {}).get("project_id", "")
+          if not isinstance(project_id, str) or not project_id.strip() or project_id == "remixed-project-id":
+              sys.stderr.write("ERROR: google-services.json has missing or placeholder project_info.project_id.\n")
+              sys.exit(1)
+
+          clients = data.get("client")
+          if not isinstance(clients, list) or not clients:
+              sys.stderr.write("ERROR: google-services.json does not contain any client entries.\n")
+              sys.exit(1)
+
+          matching_client = None
+          for client in clients:
+              pkg = ((client.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
+              if pkg == expected_app_id:
+                  matching_client = client
+                  break
+
+          if matching_client is None:
+              sys.stderr.write(
+                  f"ERROR: google-services.json has no Android client matching applicationId '{expected_app_id}'.\n"
+              )
+              sys.exit(1)
+
+          oauth_clients = matching_client.get("oauth_client") or []
+          other_oauth = ((matching_client.get("services") or {}).get("appinvite_service") or {}).get(
+              "other_platform_oauth_client"
+          ) or []
+          all_oauth = list(oauth_clients) + list(other_oauth)
+          has_web_client = any(
+              isinstance(entry, dict)
+              and entry.get("client_type") == 3
+              and isinstance(entry.get("client_id"), str)
+              and bool(entry.get("client_id").strip())
+              for entry in all_oauth
+          )
+          if not has_web_client:
+              sys.stderr.write(
+                  "ERROR: google-services.json is missing an OAuth web client (client_type 3) required for R.string.default_web_client_id.\n"
+              )
+              sys.exit(1)
+
+          tree = ET.parse("app/src/main/res/values/firebase_applet_config.xml")
+          db_id = None
+          for elem in tree.getroot().findall("string"):
+              if elem.attrib.get("name") == "firestore_database_id" and elem.text:
+                  db_id = elem.text.strip()
+                  break
+          if not db_id or db_id == "(default)":
+              sys.stderr.write("ERROR: firebase_applet_config.xml must specify a non-default firestore_database_id.\n")
+              sys.exit(1)
+
+          with open(output_path, "wb") as handle:
+              handle.write(decoded)
+          os.chmod(output_path, 0o600)
+          print("Validated Firebase configuration for applicationId:", expected_app_id)
+          print("Verified OAuth web client (client_type 3) and named Firestore database configuration.")
+          PYEOF
+
+      - name: Restore and validate debug keystore
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          if [ -z "${MY_BILLS_DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "ERROR: Missing MY_BILLS_DEBUG_KEYSTORE_BASE64 in Codemagic environment group 'my_bills_debug_signing'." >&2
+            echo "One-time owner setup required: base64-encode the existing compatible debug.keystore (alias 'androiddebugkey') and store it in 'my_bills_debug_signing'." >&2
+            exit 1
+          fi
+
+          umask 077
+          python3 - <<'PYEOF'
+          import base64
+          import os
+          import sys
+
+          raw_b64 = os.environ.get("MY_BILLS_DEBUG_KEYSTORE_BASE64", "").strip()
+          try:
+              decoded = base64.b64decode(raw_b64, validate=False)
+          except Exception as exc:
+              sys.stderr.write(f"ERROR: Failed to base64-decode MY_BILLS_DEBUG_KEYSTORE_BASE64: {exc}\n")
+              sys.exit(1)
+
+          if not decoded:
+              sys.stderr.write("ERROR: Decoded debug.keystore is empty.\n")
+              sys.exit(1)
+
+          with open("debug.keystore", "wb") as handle:
+              handle.write(decoded)
+          os.chmod("debug.keystore", 0o600)
+          PYEOF
+
+          KEYTOOL_OUT="$(keytool -list -v -keystore ./debug.keystore -alias androiddebugkey -storepass android -keypass android)"
+          SHA1_FP="$(printf '%s\n' "$KEYTOOL_OUT" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
+          SHA256_FP="$(printf '%s\n' "$KEYTOOL_OUT" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
+
+          if [ -z "$SHA1_FP" ] || [ -z "$SHA256_FP" ]; then
+            echo "ERROR: Could not extract SHA-1/SHA-256 fingerprints for alias 'androiddebugkey' from debug.keystore." >&2
+            exit 1
+          fi
+
+          EXPECTED_SIGNER_SHA256="$(printf '%s' "$SHA256_FP" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          echo "Validated debug.keystore (alias: androiddebugkey)"
+          echo "Debug certificate SHA-1:   $SHA1_FP"
+          echo "Debug certificate SHA-256: $SHA256_FP"
+
+          if [ -n "${CM_ENV:-}" ]; then
+            echo "EXPECTED_SIGNER_SHA256=$EXPECTED_SIGNER_SHA256" >> "$CM_ENV"
+          fi
+
+      - name: Build Debug APK, run unit tests, and run lint
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          cleanup() {
+            rm -f ./debug.keystore app/google-services.json
+          }
+          trap cleanup EXIT
+
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon --console=plain
+        test_report: app/build/test-results/testDebugUnitTest/TEST-*.xml
+
+      - name: Verify Debug APK signature, metadata, and SHA-256 checksum
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$SDK_ROOT/build-tools/36.0.0/apksigner"
+          AAPT2="$SDK_ROOT/build-tools/36.0.0/aapt2"
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          METADATA_PATH="app/build/outputs/apk/debug/output-metadata.json"
+          VERIFY_DIR="app/build/outputs/verification/debug"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Expected Debug APK not found at $APK_PATH" >&2
+            exit 1
+          fi
+          if [ ! -f "$METADATA_PATH" ]; then
+            echo "ERROR: Expected output-metadata.json not found at $METADATA_PATH" >&2
+            exit 1
+          fi
+
+          mkdir -p "$VERIFY_DIR"
+
+          echo "=== apksigner verification ==="
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH" | tee "$VERIFY_DIR/apksigner-verify.txt"
+
+          ACTUAL_SIGNER_SHA256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' "$VERIFY_DIR/apksigner-verify.txt" | tr -d '[:space:]')"
+          if [ -z "$ACTUAL_SIGNER_SHA256" ]; then
+            echo "ERROR: Failed to extract Signer #1 SHA-256 digest from apksigner output." >&2
+            exit 1
+          fi
+          if [ -n "${EXPECTED_SIGNER_SHA256:-}" ] && [ "$ACTUAL_SIGNER_SHA256" != "$EXPECTED_SIGNER_SHA256" ]; then
+            echo "ERROR: APK signer SHA-256 ($ACTUAL_SIGNER_SHA256) does not match restored debug.keystore ($EXPECTED_SIGNER_SHA256)." >&2
+            exit 1
+          fi
+          echo "Verified Debug APK signer SHA-256 matches debug.keystore: $ACTUAL_SIGNER_SHA256"
+
+          echo "=== aapt2 badging verification ==="
+          "$AAPT2" dump badging "$APK_PATH" > "$VERIFY_DIR/aapt2-badging.txt"
+          head -n 20 "$VERIFY_DIR/aapt2-badging.txt"
+
+          grep -Fq "package: name='${APP_ID}' versionCode='${EXPECTED_VERSION_CODE}' versionName='${EXPECTED_VERSION_NAME}'" "$VERIFY_DIR/aapt2-badging.txt" || {
+            echo "ERROR: APK package/version metadata does not match expected values." >&2
+            exit 1
+          }
+          grep -Eq "^(minSdkVersion|sdkVersion):'${EXPECTED_MIN_SDK}'$" "$VERIFY_DIR/aapt2-badging.txt" || {
+            echo "ERROR: APK minSdkVersion does not match expected value ${EXPECTED_MIN_SDK}." >&2
+            exit 1
+          }
+          grep -Fq "targetSdkVersion:'${EXPECTED_TARGET_SDK}'" "$VERIFY_DIR/aapt2-badging.txt" || {
+            echo "ERROR: APK targetSdkVersion does not match expected value ${EXPECTED_TARGET_SDK}." >&2
+            exit 1
+          }
+
+          echo "=== Generating APK SHA-256 checksum ==="
+          if command -v shasum >/dev/null 2>&1; then
+            (cd "$(dirname "$APK_PATH")" && shasum -a 256 "$(basename "$APK_PATH")") | tee "$VERIFY_DIR/SHA256SUMS.txt"
+          else
+            (cd "$(dirname "$APK_PATH")" && sha256sum "$(basename "$APK_PATH")") | tee "$VERIFY_DIR/SHA256SUMS.txt"
+          fi
+    artifacts:
+      - app/build/outputs/apk/debug/app-debug.apk
+      - app/build/outputs/apk/debug/output-metadata.json
+      - app/build/outputs/verification/debug/SHA256SUMS.txt
+      - app/build/outputs/verification/debug/apksigner-verify.txt
+      - app/build/outputs/verification/debug/aapt2-badging.txt
+      - app/build/test-results/testDebugUnitTest/*.xml
+      - app/build/reports/lint-results-debug.html
+      - app/build/reports/lint-results-debug.xml
+
+  my-bills-release:
+    name: My-bills Signed Release APK
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 21
+      groups:
+        - my_bills_firebase
+        - my_bills_release_signing
+      vars:
+        APP_ID: "com.aistudio.fawateeri.kzmpxr"
+        EXPECTED_VERSION_NAME: "1.0"
+        EXPECTED_VERSION_CODE: "1"
+        EXPECTED_MIN_SDK: "24"
+        EXPECTED_TARGET_SDK: "37"
+        REQUIRED_PLATFORM: "platforms;android-37"
+        REQUIRED_BUILD_TOOLS: "build-tools;36.0.0"
+        EXPECTED_WRAPPER_JAR_SHA256: "b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13"
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+    scripts:
+      - name: Detect Android SDK, install missing SDK packages, and verify toolchain
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: Android SDK not found via ANDROID_SDK_ROOT or ANDROID_HOME." >&2
+            exit 1
+          fi
+          echo "Detected Android SDK at: $SDK_ROOT"
+
+          if [ -n "${CM_ENV:-}" ]; then
+            {
+              echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+              echo "ANDROID_HOME=$SDK_ROOT"
+            } >> "$CM_ENV"
+          fi
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export ANDROID_HOME="$SDK_ROOT"
+
+          SDKMANAGER=""
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          else
+            for candidate in "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager "$SDK_ROOT/tools/bin/sdkmanager"; do
+              if [ -x "$candidate" ]; then
+                SDKMANAGER="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+
+          MISSING_PACKAGES=()
+          if [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+            MISSING_PACKAGES+=("$REQUIRED_PLATFORM")
+          fi
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt2" ]; then
+            MISSING_PACKAGES+=("$REQUIRED_BUILD_TOOLS")
+          fi
+
+          if [ "${#MISSING_PACKAGES[@]}" -gt 0 ]; then
+            if [ -z "$SDKMANAGER" ]; then
+              echo "ERROR: sdkmanager not found; cannot install missing packages: ${MISSING_PACKAGES[*]}" >&2
+              exit 1
+            fi
+            echo "Installing missing Android SDK packages: ${MISSING_PACKAGES[*]}"
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${MISSING_PACKAGES[@]}"
+          else
+            echo "Required Android SDK packages are already installed."
+          fi
+
+          echo "=== Verifying JDK ==="
+          java -version
+          JAVA_SPEC_VERSION="$(java -XshowSettings:properties -version 2>&1 | awk '/java.specification.version/ {print $3; exit}')"
+          if [ "$JAVA_SPEC_VERSION" != "21" ]; then
+            echo "ERROR: Expected JDK 21, detected Java $JAVA_SPEC_VERSION." >&2
+            exit 1
+          fi
+
+          echo "=== Verifying Gradle Wrapper ==="
+          if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ] || [ ! -f ./gradle/wrapper/gradle-wrapper.properties ]; then
+            echo "ERROR: Required Gradle Wrapper files are missing." >&2
+            exit 1
+          fi
+          chmod +x ./gradlew
+
+          if command -v shasum >/dev/null 2>&1; then
+            ACTUAL_WRAPPER_SHA256="$(shasum -a 256 gradle/wrapper/gradle-wrapper.jar | awk '{print $1}')"
+          else
+            ACTUAL_WRAPPER_SHA256="$(sha256sum gradle/wrapper/gradle-wrapper.jar | awk '{print $1}')"
+          fi
+          if [ "$ACTUAL_WRAPPER_SHA256" != "$EXPECTED_WRAPPER_JAR_SHA256" ]; then
+            echo "ERROR: gradle-wrapper.jar SHA-256 mismatch. Expected $EXPECTED_WRAPPER_JAR_SHA256, got $ACTUAL_WRAPPER_SHA256." >&2
+            exit 1
+          fi
+          echo "Verified gradle-wrapper.jar SHA-256: $ACTUAL_WRAPPER_SHA256"
+
+          ./gradlew --version --no-daemon --console=plain
+
+          echo "=== Verifying Android SDK & Build Tools ==="
+          if [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ] && [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+            echo "ERROR: Android platform 37 (android.jar) is missing after SDK setup." >&2
+            exit 1
+          fi
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt2" ]; then
+            echo "ERROR: Android build-tools 36.0.0 (apksigner/aapt2) missing after SDK setup." >&2
+            exit 1
+          fi
+          "$SDK_ROOT/build-tools/36.0.0/apksigner" version
+          "$SDK_ROOT/build-tools/36.0.0/aapt2" version
+
+      - name: Restore and validate Firebase configuration
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          if [ -z "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "ERROR: Missing GOOGLE_SERVICES_JSON_BASE64 in Codemagic environment group 'my_bills_firebase'." >&2
+            echo "Configure the real Firebase app/google-services.json (base64-encoded) in Codemagic before running this workflow." >&2
+            exit 1
+          fi
+
+          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            echo "ERROR: Missing app/src/main/res/values/firebase_applet_config.xml with named Firestore database ID." >&2
+            exit 1
+          fi
+
+          umask 077
+          python3 - <<'PYEOF'
+          import base64
+          import json
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          raw_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").strip()
+          expected_app_id = os.environ["APP_ID"]
+          output_path = "app/google-services.json"
+
+          try:
+              decoded = base64.b64decode(raw_b64, validate=False)
+          except Exception as exc:
+              sys.stderr.write(f"ERROR: Failed to base64-decode GOOGLE_SERVICES_JSON_BASE64: {exc}\n")
+              sys.exit(1)
+
+          try:
+              data = json.loads(decoded.decode("utf-8"))
+          except Exception as exc:
+              sys.stderr.write(f"ERROR: Restored google-services.json is not valid JSON: {exc}\n")
+              sys.exit(1)
+
+          if not isinstance(data, dict):
+              sys.stderr.write("ERROR: google-services.json root must be a JSON object.\n")
+              sys.exit(1)
+
+          project_id = (data.get("project_info") or {}).get("project_id", "")
+          if not isinstance(project_id, str) or not project_id.strip() or project_id == "remixed-project-id":
+              sys.stderr.write("ERROR: google-services.json has missing or placeholder project_info.project_id.\n")
+              sys.exit(1)
+
+          clients = data.get("client")
+          if not isinstance(clients, list) or not clients:
+              sys.stderr.write("ERROR: google-services.json does not contain any client entries.\n")
+              sys.exit(1)
+
+          matching_client = None
+          for client in clients:
+              pkg = ((client.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
+              if pkg == expected_app_id:
+                  matching_client = client
+                  break
+
+          if matching_client is None:
+              sys.stderr.write(
+                  f"ERROR: google-services.json has no Android client matching applicationId '{expected_app_id}'.\n"
+              )
+              sys.exit(1)
+
+          oauth_clients = matching_client.get("oauth_client") or []
+          other_oauth = ((matching_client.get("services") or {}).get("appinvite_service") or {}).get(
+              "other_platform_oauth_client"
+          ) or []
+          all_oauth = list(oauth_clients) + list(other_oauth)
+          has_web_client = any(
+              isinstance(entry, dict)
+              and entry.get("client_type") == 3
+              and isinstance(entry.get("client_id"), str)
+              and bool(entry.get("client_id").strip())
+              for entry in all_oauth
+          )
+          if not has_web_client:
+              sys.stderr.write(
+                  "ERROR: google-services.json is missing an OAuth web client (client_type 3) required for R.string.default_web_client_id.\n"
+              )
+              sys.exit(1)
+
+          tree = ET.parse("app/src/main/res/values/firebase_applet_config.xml")
+          db_id = None
+          for elem in tree.getroot().findall("string"):
+              if elem.attrib.get("name") == "firestore_database_id" and elem.text:
+                  db_id = elem.text.strip()
+                  break
+          if not db_id or db_id == "(default)":
+              sys.stderr.write("ERROR: firebase_applet_config.xml must specify a non-default firestore_database_id.\n")
+              sys.exit(1)
+
+          with open(output_path, "wb") as handle:
+              handle.write(decoded)
+          os.chmod(output_path, 0o600)
+          print("Validated Firebase configuration for applicationId:", expected_app_id)
+          print("Verified OAuth web client (client_type 3) and named Firestore database configuration.")
+          PYEOF
+
+      - name: Restore and validate release keystore
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          MISSING_VARS=()
+          [ -z "${MY_BILLS_RELEASE_KEYSTORE_BASE64:-}" ] && MISSING_VARS+=("MY_BILLS_RELEASE_KEYSTORE_BASE64")
+          [ -z "${STORE_PASSWORD:-}" ] && MISSING_VARS+=("STORE_PASSWORD")
+          [ -z "${KEY_PASSWORD:-}" ] && MISSING_VARS+=("KEY_PASSWORD")
+
+          if [ "${#MISSING_VARS[@]}" -gt 0 ]; then
+            echo "ERROR: Missing required release signing variables in group 'my_bills_release_signing': ${MISSING_VARS[*]}" >&2
+            echo "One-time owner setup required: generate or retrieve the dedicated reusable release keystore (alias 'upload'), base64-encode it into MY_BILLS_RELEASE_KEYSTORE_BASE64, and configure STORE_PASSWORD and KEY_PASSWORD in Codemagic." >&2
+            exit 1
+          fi
+
+          umask 077
+          SIGNING_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/my-bills-release-signing.XXXXXX")"
+          KEYSTORE_FILE="${SIGNING_TEMP_DIR}/my-upload-key.jks"
+          export KEYSTORE_FILE
+
+          python3 - <<'PYEOF'
+          import base64
+          import os
+          import sys
+
+          raw_b64 = os.environ.get("MY_BILLS_RELEASE_KEYSTORE_BASE64", "").strip()
+          target = os.environ["KEYSTORE_FILE"]
+          try:
+              decoded = base64.b64decode(raw_b64, validate=False)
+          except Exception as exc:
+              sys.stderr.write(f"ERROR: Failed to base64-decode MY_BILLS_RELEASE_KEYSTORE_BASE64: {exc}\n")
+              sys.exit(1)
+
+          if not decoded:
+              sys.stderr.write("ERROR: Decoded release keystore is empty.\n")
+              sys.exit(1)
+
+          with open(target, "wb") as handle:
+              handle.write(decoded)
+          os.chmod(target, 0o600)
+          PYEOF
+
+          KEYTOOL_OUT="$(keytool -list -v -keystore "$KEYSTORE_FILE" -alias upload -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD)"
+          SHA1_FP="$(printf '%s\n' "$KEYTOOL_OUT" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
+          SHA256_FP="$(printf '%s\n' "$KEYTOOL_OUT" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
+
+          if [ -z "$SHA1_FP" ] || [ -z "$SHA256_FP" ]; then
+            rm -rf "$SIGNING_TEMP_DIR"
+            echo "ERROR: Could not extract SHA-1/SHA-256 fingerprints for alias 'upload' from release keystore." >&2
+            exit 1
+          fi
+
+          EXPECTED_SIGNER_SHA256="$(printf '%s' "$SHA256_FP" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          echo "Validated release keystore (alias: upload)"
+          echo "Release certificate SHA-1:   $SHA1_FP"
+          echo "Release certificate SHA-256: $SHA256_FP"
+
+          if [ -n "${CM_ENV:-}" ]; then
+            {
+              echo "KEYSTORE_PATH=$KEYSTORE_FILE"
+              echo "SIGNING_TEMP_DIR=$SIGNING_TEMP_DIR"
+              echo "EXPECTED_SIGNER_SHA256=$EXPECTED_SIGNER_SHA256"
+            } >> "$CM_ENV"
+          fi
+
+      - name: Build Signed Release APK
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          cleanup() {
+            rm -f app/google-services.json
+            if [ -n "${SIGNING_TEMP_DIR:-}" ] && [ -d "$SIGNING_TEMP_DIR" ]; then
+              rm -rf "$SIGNING_TEMP_DIR"
+            elif [ -n "${KEYSTORE_PATH:-}" ] && [ -f "$KEYSTORE_PATH" ]; then
+              rm -f "$KEYSTORE_PATH"
+            fi
+          }
+          trap cleanup EXIT
+
+          if [ -z "${KEYSTORE_PATH:-}" ] || [ ! -f "$KEYSTORE_PATH" ]; then
+            echo "ERROR: KEYSTORE_PATH is not set or keystore file does not exist." >&2
+            exit 1
+          fi
+
+          ./gradlew :app:assembleRelease --no-daemon --console=plain
+
+      - name: Verify Signed Release APK signature, metadata, and SHA-256 checksum
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$SDK_ROOT/build-tools/36.0.0/apksigner"
+          AAPT2="$SDK_ROOT/build-tools/36.0.0/aapt2"
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          METADATA_PATH="app/build/outputs/apk/release/output-metadata.json"
+          VERIFY_DIR="app/build/outputs/verification/release"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: Expected Signed Release APK not found at $APK_PATH" >&2
+            exit 1
+          fi
+          if [ ! -f "$METADATA_PATH" ]; then
+            echo "ERROR: Expected output-metadata.json not found at $METADATA_PATH" >&2
+            exit 1
+          fi
+
+          mkdir -p "$VERIFY_DIR"
+
+          echo "=== apksigner verification ==="
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH" | tee "$VERIFY_DIR/apksigner-verify.txt"
+
+          ACTUAL_SIGNER_SHA256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' "$VERIFY_DIR/apksigner-verify.txt" | tr -d '[:space:]')"
+          if [ -z "$ACTUAL_SIGNER_SHA256" ]; then
+            echo "ERROR: Failed to extract Signer #1 SHA-256 digest from apksigner output." >&2
+            exit 1
+          fi
+          if [ -n "${EXPECTED_SIGNER_SHA256:-}" ] && [ "$ACTUAL_SIGNER_SHA256" != "$EXPECTED_SIGNER_SHA256" ]; then
+            echo "ERROR: Release APK signer SHA-256 ($ACTUAL_SIGNER_SHA256) does not match restored release keystore ($EXPECTED_SIGNER_SHA256)." >&2
+            exit 1
+          fi
+          echo "Verified Release APK signer SHA-256 matches release keystore: $ACTUAL_SIGNER_SHA256"
+
+          echo "=== aapt2 badging verification ==="
+          "$AAPT2" dump badging "$APK_PATH" > "$VERIFY_DIR/aapt2-badging.txt"
+          head -n 20 "$VERIFY_DIR/aapt2-badging.txt"
+
+          grep -Fq "package: name='${APP_ID}' versionCode='${EXPECTED_VERSION_CODE}' versionName='${EXPECTED_VERSION_NAME}'" "$VERIFY_DIR/aapt2-badging.txt" || {
+            echo "ERROR: APK package/version metadata does not match expected values." >&2
+            exit 1
+          }
+          grep -Eq "^(minSdkVersion|sdkVersion):'${EXPECTED_MIN_SDK}'$" "$VERIFY_DIR/aapt2-badging.txt" || {
+            echo "ERROR: APK minSdkVersion does not match expected value ${EXPECTED_MIN_SDK}." >&2
+            exit 1
+          }
+          grep -Fq "targetSdkVersion:'${EXPECTED_TARGET_SDK}'" "$VERIFY_DIR/aapt2-badging.txt" || {
+            echo "ERROR: APK targetSdkVersion does not match expected value ${EXPECTED_TARGET_SDK}." >&2
+            exit 1
+          }
+
+          echo "=== Generating APK SHA-256 checksum ==="
+          if command -v shasum >/dev/null 2>&1; then
+            (cd "$(dirname "$APK_PATH")" && shasum -a 256 "$(basename "$APK_PATH")") | tee "$VERIFY_DIR/SHA256SUMS.txt"
+          else
+            (cd "$(dirname "$APK_PATH")" && sha256sum "$(basename "$APK_PATH")") | tee "$VERIFY_DIR/SHA256SUMS.txt"
+          fi
+    artifacts:
+      - app/build/outputs/apk/release/app-release.apk
+      - app/build/outputs/apk/release/output-metadata.json
+      - app/build/outputs/verification/release/SHA256SUMS.txt
+      - app/build/outputs/verification/release/apksigner-verify.txt
+      - app/build/outputs/verification/release/aapt2-badging.txt
+      - app/build/outputs/mapping/release/mapping.txt

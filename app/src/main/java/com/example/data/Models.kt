@@ -3,6 +3,7 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
@@ -27,6 +28,9 @@ enum class InvoiceCategory(val wireValue: String) {
     companion object {
         fun fromWire(raw: String?): InvoiceCategory =
             entries.firstOrNull { it.wireValue == raw } ?: OTHER
+
+        fun fromWireStrict(raw: String?): InvoiceCategory? =
+            entries.firstOrNull { it.wireValue == raw }
     }
 }
 
@@ -42,6 +46,9 @@ enum class InvoiceCurrencyCode(
     companion object {
         fun fromWire(raw: String?): InvoiceCurrencyCode =
             entries.firstOrNull { it.wireValue == raw?.trim()?.uppercase() } ?: TRY
+
+        fun fromWireStrict(raw: String?): InvoiceCurrencyCode? =
+            entries.firstOrNull { it.wireValue == raw }
     }
 }
 
@@ -50,6 +57,53 @@ enum class InvoiceSortOrder {
     HIGHEST_AMOUNT,
     LOWEST_AMOUNT,
 }
+
+enum class InvoiceStorageFormat {
+    LEGACY_V1,
+    V2_SUBCOLLECTION,
+}
+
+/**
+ * Immutable provenance captured at editor open so background updates, rehydration,
+ * or remote deletion never silently mutate the optimistic concurrency base or reset
+ * an edit session into a new invoice create.
+ */
+data class InvoiceEditBase(
+    val invoiceId: String,
+    val storageFormat: InvoiceStorageFormat,
+    val baseRevision: Int? = null,
+    val baseItemCount: Int? = null,
+    val originalCreatedAt: Timestamp? = null,
+    val originalInvoiceDateMs: Long = 0L,
+    val legacyFingerprint: String? = null,
+)
+
+/**
+ * Explicit coverage & freshness metadata for invoice stream emissions.
+ * Never presents cold cache, pending local writes, or partial hydration as authoritative.
+ */
+data class InvoiceObservation(
+    val invoices: List<Invoice>,
+    val isServerConfirmed: Boolean = true,
+    val isStaleUpdating: Boolean = false,
+    val coverageComplete: Boolean = true,
+)
+
+class InvoiceConflictException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+class InvoiceDataIntegrityException(
+    val invoiceId: String?,
+    val reason: String,
+    cause: Throwable? = null,
+) : IllegalStateException("Invoice data integrity error (${invoiceId ?: "collection"}): $reason", cause)
+
+class InvoiceArithmeticOverflowException(
+    message: String,
+    cause: Throwable? = null,
+) : ArithmeticException(message)
 
 @Keep
 @IgnoreExtraProperties
@@ -70,10 +124,17 @@ data class InvoiceLineItem(
     val category: String = InvoiceCategory.GROCERIES.wireValue,
     val quantity: Int = 1,
     val unitPrice: Double? = null,
+    @get:Exclude val slot: Int? = null,
+    @get:Exclude val unitPriceMinor: Long? = null,
+    @get:Exclude val lineTotalMinor: Long? = null,
 ) {
     fun effectiveQuantity(): Int = if (quantity >= 1) quantity else 1
 
     fun effectiveUnitPrice(): Double {
+        val exactMinor = unitPriceMinor
+        if (exactMinor != null && exactMinor > 0L) {
+            return InvoiceDraftLogic.minorUnitsToDouble(exactMinor)
+        }
         val explicit = unitPrice
         if (explicit != null && explicit.isFinite() && explicit > 0.0) {
             return explicit
@@ -86,16 +147,18 @@ data class InvoiceLineItem(
         }
     }
 
-    fun toMap(): Map<String, Any> {
-        val qty = effectiveQuantity()
-        val resolvedUnit = effectiveUnitPrice()
-        return mapOf(
-            "name" to name.trim().take(InvoiceDraftLogic.MAX_ITEM_NAME_LENGTH),
-            "price" to price,
-            "category" to InvoiceCategory.fromWire(category).wireValue,
-            "quantity" to qty,
-            "unitPrice" to resolvedUnit,
-        )
+    fun resolvedUnitPriceMinor(): Long? {
+        val exact = unitPriceMinor
+        if (exact != null) return exact.takeIf { it in 1L..InvoiceV2Codec.MAX_AMOUNT_MINOR }
+        return InvoiceDraftLogic.doubleToMinorUnits(effectiveUnitPrice())
+            ?.takeIf { it in 1L..InvoiceV2Codec.MAX_AMOUNT_MINOR }
+    }
+
+    fun resolvedLineTotalMinor(): Long? {
+        val exact = lineTotalMinor
+        if (exact != null) return exact.takeIf { it in 1L..InvoiceV2Codec.MAX_AMOUNT_MINOR }
+        return InvoiceDraftLogic.doubleToMinorUnits(price)
+            ?.takeIf { it in 1L..InvoiceV2Codec.MAX_AMOUNT_MINOR }
     }
 }
 
@@ -116,6 +179,12 @@ data class Invoice(
     val customCurrencyLabel: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val amountMinor: Long? = null,
+    @get:Exclude val storageFormat: InvoiceStorageFormat = InvoiceStorageFormat.LEGACY_V1,
+    @get:Exclude val schemaVersion: Int? = null,
+    @get:Exclude val revision: Int? = null,
+    @get:Exclude val itemCount: Int? = null,
+    @get:Exclude val legacyFingerprint: String? = null,
 ) {
     fun parsedCategories(): List<InvoiceCategory> {
         val mapped = categories.map { InvoiceCategory.fromWire(it) }.distinct()
@@ -127,6 +196,25 @@ data class Invoice(
     fun resolvedCurrencyCode(): InvoiceCurrencyCode = InvoiceCurrencyCode.fromWire(currencyCode)
 
     fun isTryCurrency(): Boolean = resolvedCurrencyCode() == InvoiceCurrencyCode.TRY
+
+    fun isV2(): Boolean =
+        storageFormat == InvoiceStorageFormat.V2_SUBCOLLECTION && schemaVersion == InvoiceV2Codec.SCHEMA_VERSION_V2
+
+    fun resolvedAmountMinor(): Long? {
+        val exact = amountMinor
+        if (exact != null) return exact
+        return InvoiceDraftLogic.doubleToMinorUnits(amount)
+    }
+
+    fun toEditBase(): InvoiceEditBase = InvoiceEditBase(
+        invoiceId = id,
+        storageFormat = storageFormat,
+        baseRevision = revision,
+        baseItemCount = itemCount,
+        originalCreatedAt = createdAt,
+        originalInvoiceDateMs = invoiceDateMs,
+        legacyFingerprint = legacyFingerprint,
+    )
 
     fun displayCurrencySymbol(): String {
         val code = resolvedCurrencyCode()

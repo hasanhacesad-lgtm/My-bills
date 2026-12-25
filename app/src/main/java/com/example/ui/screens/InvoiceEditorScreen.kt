@@ -83,6 +83,7 @@ import com.example.data.Invoice
 import com.example.data.InvoiceCategory
 import com.example.data.InvoiceCurrencyCode
 import com.example.data.InvoiceDraftLogic
+import com.example.data.InvoiceEditBase
 import com.example.data.ValidatedInvoiceSnapshot
 import com.example.ui.components.CircularHeaderIconButton
 import com.example.ui.components.LtrCurrencyValue
@@ -142,14 +143,24 @@ fun InvoiceEditorScreen(
     onSave: (editingId: String?, snapshot: ValidatedInvoiceSnapshot) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
+    capturedEditBase: InvoiceEditBase? = null,
+    editorSessionKey: String? = null,
 ) {
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
     val extras = FawateeriThemeExtras.colors
-    val editorKey = editingInvoice?.id ?: "new_invoice"
-    val initialDraft = remember(editorKey, editingInvoice) {
-        InvoiceDraftLogic.draftFromInvoice(editingInvoice)
+    // Latch initial opened invoice and edit provenance once per editor session so background
+    // stream updates or remote deletion never discard dirty edits or flip Edit into Create.
+    val latchedSessionInvoice = remember(editorSessionKey) { editingInvoice }
+    val latchedEditBase = remember(editorSessionKey) {
+        capturedEditBase ?: latchedSessionInvoice?.toEditBase()
+    }
+    val latchedInvoiceId = latchedEditBase?.invoiceId ?: latchedSessionInvoice?.id
+    val isEditingExisting = latchedInvoiceId != null
+    val editorKey = editorSessionKey ?: latchedInvoiceId ?: "new_invoice"
+    val initialDraft = remember(editorKey) {
+        InvoiceDraftLogic.draftFromInvoice(latchedSessionInvoice)
     }
 
     val rows = rememberSaveable(editorKey, saver = DraftRowsSaver) {
@@ -169,11 +180,13 @@ fun InvoiceEditorScreen(
     var customCurrencyInput by remember { mutableStateOf(customCurrencyLabel) }
 
     var analysisExpanded by rememberSaveable(editorKey) { mutableStateOf(false) }
-    var notes by rememberSaveable(editorKey) { mutableStateOf(editingInvoice?.notes ?: "") }
-    var receiptPhotoUri by rememberSaveable(editorKey) { mutableStateOf(editingInvoice?.receiptPhotoUri) }
-    var hasReceiptPhoto by rememberSaveable(editorKey) { mutableStateOf(editingInvoice?.hasReceiptPhoto ?: false) }
+    var notes by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.notes ?: "") }
+    var receiptPhotoUri by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.receiptPhotoUri) }
+    var hasReceiptPhoto by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.hasReceiptPhoto ?: false) }
     val invoiceDateMs = rememberSaveable(editorKey) {
-        editingInvoice?.invoiceDateMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        latchedEditBase?.originalInvoiceDateMs?.takeIf { it > 0L }
+            ?: latchedSessionInvoice?.invoiceDateMs?.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
     }
 
     var legacyReconciliationAcknowledged by rememberSaveable(editorKey) {
@@ -246,7 +259,7 @@ fun InvoiceEditorScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = stringResource(
-                                if (editingInvoice == null) R.string.editor_new_title else R.string.editor_edit_title
+                                if (!isEditingExisting) R.string.editor_new_title else R.string.editor_edit_title
                             ),
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -544,11 +557,6 @@ fun InvoiceEditorScreen(
                                     if (pos >= 0) {
                                         rows[pos] = updated
                                     }
-                                    if (initialDraft.legacyReconciliationRequired &&
-                                        initialDraft.rows.firstOrNull()?.name.isNullOrBlank()
-                                    ) {
-                                        legacyReconciliationAcknowledged = true
-                                    }
                                     validationError = null
                                     errorRowId = null
                                 },
@@ -746,7 +754,7 @@ fun InvoiceEditorScreen(
             }
 
             // Preserve existing notes when editing an invoice that has notes (flat borderless line)
-            if (editingInvoice != null && (!editingInvoice.notes.isNullOrBlank() || notes.isNotBlank())) {
+            if (isEditingExisting && (!latchedSessionInvoice?.notes.isNullOrBlank() || notes.isNotBlank())) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.editor_notes_label),
@@ -786,7 +794,7 @@ fun InvoiceEditorScreen(
                 )
             }
 
-            if (editingInvoice != null) {
+            if (isEditingExisting) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterStart,
@@ -843,7 +851,7 @@ fun InvoiceEditorScreen(
                         is DraftValidationResult.Valid -> {
                             validationError = null
                             errorRowId = null
-                            onSave(editingInvoice?.id, result.snapshot)
+                            onSave(latchedInvoiceId, result.snapshot)
                         }
                         is DraftValidationResult.Invalid -> {
                             validationError = result.message
@@ -880,17 +888,17 @@ fun InvoiceEditorScreen(
         }
     }
 
-    if (showDeleteDialog && editingInvoice != null) {
+    if (showDeleteDialog && latchedInvoiceId != null) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             containerColor = extras.surfacePure,
             title = { Text(stringResource(R.string.editor_delete)) },
-            text = { Text("هل أنت متأكد من حذف فاتورة \"${editingInvoice.title}\"؟") },
+            text = { Text("هل أنت متأكد من حذف فاتورة \"${latchedSessionInvoice?.title.orEmpty()}\"؟") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
-                        onDelete(editingInvoice.id)
+                        onDelete(latchedInvoiceId)
                     },
                     modifier = Modifier.testTag("editor_confirm_delete_button"),
                 ) {

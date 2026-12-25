@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -34,6 +36,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,8 +59,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
-import com.example.data.CyclePeriod
 import com.example.data.FawateeriRepository
+import com.example.data.Invoice
+import com.example.data.InvoiceEditBase
 import com.example.ui.FawateeriUiState
 import com.example.ui.FawateeriViewModel
 import com.example.ui.components.FloatingCapsuleBottomBar
@@ -97,7 +101,11 @@ class MainActivity : ComponentActivity() {
 
 private sealed interface AppScreen {
     data class Main(val tab: MainTab) : AppScreen
-    data class InvoiceEditor(val invoiceId: String?) : AppScreen
+    data class InvoiceEditor(
+        val initialInvoice: Invoice?,
+        val editBase: InvoiceEditBase? = initialInvoice?.toEditBase(),
+        val sessionNonce: Long = System.nanoTime(),
+    ) : AppScreen
     data object IncomeEntry : AppScreen
 }
 
@@ -207,7 +215,24 @@ private fun FawateeriAuthenticatedShell(
                                 text = state.message,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("error_state_message"),
                             )
+                            Button(
+                                onClick = viewModel::retry,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("error_retry_button"),
+                            ) {
+                                Text(text = stringResource(R.string.error_retry))
+                            }
+                            TextButton(
+                                onClick = onSignOut,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("error_sign_out_button"),
+                            ) {
+                                Text(text = stringResource(R.string.account_sign_out))
+                            }
                         }
                     }
                 }
@@ -225,7 +250,10 @@ private fun FawateeriAuthenticatedShell(
                                 header = {
                                     Spacer(modifier = Modifier.height(12.dp))
                                     FloatingActionButton(
-                                        onClick = { currentScreen = AppScreen.InvoiceEditor(null) },
+                                        onClick = {
+                                            viewModel.beginNewInvoiceSession()
+                                            currentScreen = AppScreen.InvoiceEditor(initialInvoice = null)
+                                        },
                                         shape = CircleShape,
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = extras.surfacePure,
@@ -303,7 +331,10 @@ private fun FawateeriAuthenticatedShell(
                                                 onPeriodSelected = viewModel::onPeriodSelected,
                                                 onSortOrderChanged = viewModel::onSortOrderChanged,
                                                 onInvoiceClick = { invoice ->
-                                                    currentScreen = AppScreen.InvoiceEditor(invoice.id)
+                                                    currentScreen = AppScreen.InvoiceEditor(
+                                                        initialInvoice = invoice,
+                                                        editBase = invoice.toEditBase(),
+                                                    )
                                                 },
                                                 onAddIncomeClick = {
                                                     currentScreen = AppScreen.IncomeEntry
@@ -327,7 +358,8 @@ private fun FawateeriAuthenticatedShell(
                                                     currentScreen = AppScreen.Main(nextTab)
                                                 },
                                                 onAddInvoiceClick = {
-                                                    currentScreen = AppScreen.InvoiceEditor(null)
+                                                    viewModel.beginNewInvoiceSession()
+                                                    currentScreen = AppScreen.InvoiceEditor(initialInvoice = null)
                                                 },
                                                 modifier = Modifier.align(Alignment.BottomCenter),
                                             )
@@ -335,18 +367,21 @@ private fun FawateeriAuthenticatedShell(
                                     }
 
                                     is AppScreen.InvoiceEditor -> {
-                                        val editing = screen.invoiceId?.let { id ->
-                                            data.allInvoices.firstOrNull { it.id == id }
-                                        }
+                                        val capturedBase = screen.editBase
                                         InvoiceEditorScreen(
-                                            editingInvoice = editing,
+                                            editingInvoice = screen.initialInvoice,
+                                            capturedEditBase = capturedBase,
+                                            editorSessionKey = "${capturedBase?.invoiceId ?: "new"}_${screen.sessionNonce}",
                                             isSaving = isSaving,
                                             onBack = {
+                                                if (capturedBase == null) {
+                                                    viewModel.clearPendingCreateSession()
+                                                }
                                                 currentScreen = AppScreen.Main(MainTab.INVOICES)
                                             },
                                             onSave = { id, snapshot ->
                                                 viewModel.saveInvoice(
-                                                    editingInvoiceId = id,
+                                                    editingInvoiceId = capturedBase?.invoiceId ?: id,
                                                     title = snapshot.title,
                                                     amount = snapshot.amount,
                                                     categories = snapshot.categories,
@@ -357,13 +392,17 @@ private fun FawateeriAuthenticatedShell(
                                                     invoiceDateMs = snapshot.invoiceDateMs,
                                                     currencyCode = snapshot.currencyCode,
                                                     customCurrencyLabel = snapshot.customCurrencyLabel,
+                                                    editBase = capturedBase,
                                                     onComplete = {
                                                         currentScreen = AppScreen.Main(MainTab.INVOICES)
                                                     },
                                                 )
                                             },
                                             onDelete = { id ->
-                                                viewModel.deleteInvoice(id) {
+                                                viewModel.deleteInvoice(
+                                                    invoiceId = capturedBase?.invoiceId ?: id,
+                                                    editBase = capturedBase,
+                                                ) {
                                                     currentScreen = AppScreen.Main(MainTab.INVOICES)
                                                 }
                                             },

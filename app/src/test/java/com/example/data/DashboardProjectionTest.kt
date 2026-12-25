@@ -398,6 +398,8 @@ class DashboardProjectionTest {
         assertEquals(80_000L, analytics.spendingTrend.previousComparableMinor)
         assertEquals(25, analytics.spendingTrend.deltaPercent)
         assertEquals(2, analytics.spendingTrend.points.size)
+        // Plotted comparable points MUST reflect matched elapsed interval 800 -> 1000 (not 2800 -> 1000)
+        assertEquals(listOf(80_000L, 100_000L), analytics.spendingTrend.points.map { it.amountMinor })
     }
 
     @Test
@@ -458,6 +460,261 @@ class DashboardProjectionTest {
         assertFalse(analytics.hasPreviousCycle)
         assertNull(analytics.spendingTrend.deltaPercent)
         assertNull(analytics.spendingTrend.comparisonLabel)
+    }
+
+    @Test
+    fun mandatoryOffpageFixture_200TryIncome_40Recent_80OlderCoffee_10PreCycle() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val cycleStart = utcTime(2026, Calendar.MARCH, 1, 9, 0)
+        val now = utcTime(2026, Calendar.MARCH, 20, 12, 0)
+
+        val incomes = listOf(
+            IncomeRecord(
+                id = "inc_try_200",
+                amount = 200.0,
+                periodType = CyclePeriod.MONTHLY.wireValue,
+                cycleLabel = "مارس",
+                recordedAtMs = cycleStart,
+            )
+        )
+        // Simulate many recent non-coffee invoices + 40 TRY recent + older 80 TRY coffee + 10 TRY pre-cycle
+        val invoices = listOf(
+            Invoice(
+                id = "inv_recent_40",
+                title = "خبز وحليب",
+                amount = 40.0,
+                amountMinor = 4_000L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 19, 10, 0),
+                currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+                lineItems = listOf(
+                    InvoiceLineItem(
+                        name = "خبز وحليب",
+                        price = 40.0,
+                        category = InvoiceCategory.GROCERIES.wireValue,
+                        quantity = 1,
+                        unitPrice = 40.0,
+                        unitPriceMinor = 4_000L,
+                        lineTotalMinor = 4_000L,
+                        slot = 0,
+                    )
+                ),
+            ),
+            Invoice(
+                id = "inv_older_80_coffee",
+                title = "قهوة",
+                amount = 80.0,
+                amountMinor = 8_000L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 2, 10, 0),
+                currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+                lineItems = listOf(
+                    InvoiceLineItem(
+                        name = "قهوة",
+                        price = 80.0,
+                        category = InvoiceCategory.GROCERIES.wireValue,
+                        quantity = 2,
+                        unitPrice = 40.0,
+                        unitPriceMinor = 4_000L,
+                        lineTotalMinor = 8_000L,
+                        slot = 0,
+                    )
+                ),
+            ),
+            Invoice(
+                id = "inv_pre_cycle_10",
+                title = "مواصلات قديمة",
+                amount = 10.0,
+                amountMinor = 1_000L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.TRANSPORT.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.FEBRUARY, 25, 10, 0),
+                currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+                lineItems = listOf(
+                    InvoiceLineItem(
+                        name = "مواصلات قديمة",
+                        price = 10.0,
+                        category = InvoiceCategory.TRANSPORT.wireValue,
+                        quantity = 1,
+                        unitPrice = 10.0,
+                        unitPriceMinor = 1_000L,
+                        lineTotalMinor = 1_000L,
+                        slot = 0,
+                    )
+                ),
+            ),
+        )
+
+        val projectedAll = DashboardProjection.project(
+            invoices = invoices,
+            incomes = incomes,
+            period = CyclePeriod.MONTHLY,
+            query = "",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = now,
+            timeZone = tz,
+        )
+        // Cycle spending = 40 + 80 = 120 TRY (pre-cycle 10 TRY excluded); remaining = 200 - 120 = 80 TRY
+        assertEquals(20_000L, projectedAll.cycleIncomeMinor)
+        assertEquals(12_000L, projectedAll.cycleExpensesMinor)
+        assertEquals(8_000L, projectedAll.remainingBalanceMinor)
+        assertEquals(3, projectedAll.allInvoices.size)
+
+        // Full-history search finds older 80 TRY "قهوة" invoice even if it would be offpage on Home
+        val searched = DashboardProjection.project(
+            invoices = invoices,
+            incomes = incomes,
+            period = CyclePeriod.MONTHLY,
+            query = "قهوة",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = now,
+            timeZone = tz,
+        )
+        assertEquals(listOf("inv_older_80_coffee"), searched.filteredInvoices.map { it.id })
+        // Search query must NOT corrupt cycle balance or spending totals
+        assertEquals(12_000L, searched.cycleExpensesMinor)
+        assertEquals(8_000L, searched.remainingBalanceMinor)
+    }
+
+    @Test
+    fun distinctCustomCurrencyLabels_remainSeparateAndNeverMixIntoTryBalance() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val cycleStart = utcTime(2026, Calendar.MARCH, 1, 8, 0)
+        val now = utcTime(2026, Calendar.MARCH, 10, 12, 0)
+
+        val incomes = listOf(
+            IncomeRecord(
+                id = "inc_try",
+                amount = 1000.0,
+                periodType = CyclePeriod.MONTHLY.wireValue,
+                cycleLabel = "مارس",
+                recordedAtMs = cycleStart,
+            )
+        )
+        val invoices = listOf(
+            Invoice(
+                id = "inv_try",
+                title = "خبز",
+                amount = 100.0,
+                amountMinor = 10_000L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 4, 10, 0),
+                currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+                lineItems = listOf(
+                    InvoiceLineItem("خبز", 100.0, InvoiceCategory.GROCERIES.wireValue, 1, 100.0, slot = 0, unitPriceMinor = 10_000L, lineTotalMinor = 10_000L)
+                ),
+            ),
+            Invoice(
+                id = "inv_sar",
+                title = "هدية",
+                amount = 250.0,
+                amountMinor = 25_000L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.OTHER.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 5, 10, 0),
+                currencyCode = InvoiceCurrencyCode.CUSTOM.wireValue,
+                customCurrencyLabel = "SAR",
+                lineItems = listOf(
+                    InvoiceLineItem("هدية", 250.0, InvoiceCategory.OTHER.wireValue, 1, 250.0, slot = 0, unitPriceMinor = 25_000L, lineTotalMinor = 25_000L)
+                ),
+            ),
+            Invoice(
+                id = "inv_jod",
+                title = "عشاء",
+                amount = 50.0,
+                amountMinor = 5_000L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 6, 10, 0),
+                currencyCode = InvoiceCurrencyCode.CUSTOM.wireValue,
+                customCurrencyLabel = "د.أ",
+                lineItems = listOf(
+                    InvoiceLineItem("عشاء", 50.0, InvoiceCategory.GROCERIES.wireValue, 1, 50.0, slot = 0, unitPriceMinor = 5_000L, lineTotalMinor = 5_000L)
+                ),
+            ),
+        )
+
+        val result = DashboardProjection.project(
+            invoices = invoices,
+            incomes = incomes,
+            period = CyclePeriod.MONTHLY,
+            query = "",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = now,
+            timeZone = tz,
+        )
+
+        assertEquals(10_000L, result.cycleExpensesMinor)
+        assertEquals(90_000L, result.remainingBalanceMinor)
+        assertEquals(2, result.otherCurrencyTotals.size)
+        assertEquals(25_000L, result.otherCurrencyTotals.first { it.symbol == "SAR" }.amountMinor)
+        assertEquals(5_000L, result.otherCurrencyTotals.first { it.symbol == "د.أ" }.amountMinor)
+        assertEquals(2, result.analytics.excludedForeignCurrencies.size)
+    }
+
+    @Test(expected = InvoiceArithmeticOverflowException::class)
+    fun checkedCumulativeTotals_surfaceOverflowInsteadOfWrappingOrReturningZero() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val cycleStart = utcTime(2026, Calendar.MARCH, 1, 8, 0)
+        val now = utcTime(2026, Calendar.MARCH, 10, 12, 0)
+        val incomes = listOf(
+            IncomeRecord(
+                id = "inc_1",
+                amount = 100.0,
+                periodType = CyclePeriod.MONTHLY.wireValue,
+                cycleLabel = "مارس",
+                recordedAtMs = cycleStart,
+            )
+        )
+        val hugeInvoices = listOf(
+            Invoice(
+                id = "inv_huge_1",
+                title = "ضخم 1",
+                amount = 1.0,
+                amountMinor = Long.MAX_VALUE,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.OTHER.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 2, 10, 0),
+                currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+                lineItems = listOf(
+                    InvoiceLineItem("ضخم 1", 1.0, InvoiceCategory.OTHER.wireValue, 1, 1.0, slot = 0, unitPriceMinor = Long.MAX_VALUE, lineTotalMinor = Long.MAX_VALUE)
+                ),
+            ),
+            Invoice(
+                id = "inv_huge_2",
+                title = "ضخم 2",
+                amount = 1.0,
+                amountMinor = 1L,
+                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                revision = 1,
+                categories = listOf(InvoiceCategory.OTHER.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 3, 10, 0),
+                currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+                lineItems = listOf(
+                    InvoiceLineItem("ضخم 2", 1.0, InvoiceCategory.OTHER.wireValue, 1, 1.0, slot = 0, unitPriceMinor = 1L, lineTotalMinor = 1L)
+                ),
+            ),
+        )
+
+        DashboardProjection.project(
+            invoices = hugeInvoices,
+            incomes = incomes,
+            period = CyclePeriod.MONTHLY,
+            query = "",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = now,
+            timeZone = tz,
+        )
     }
 }
 

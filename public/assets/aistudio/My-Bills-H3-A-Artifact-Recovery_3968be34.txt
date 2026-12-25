@@ -1,0 +1,19 @@
+MY-BILLS H3-A — ARTIFACT DELIVERY ONLY
+
+Do NOT restart H3-A or run any tests. Do not edit the repository, regenerate the candidate, change rules, deploy, or start H3-B.
+
+Recover the exact original successfully tested files already delivered in the H3-A report (check the existing artifact directory and /tmp/h3a-verify or /tmp/h3a-prototype):
+
+1. My-Bills-H3-A-candidate.rules
+   Expected raw bytes: 17685
+   Expected SHA-256: 467ea08d061f5ea401a39d0aa112122dd810af338347459c320271b89166c33e
+
+2. My-Bills-H3-A-candidate.test.js
+   Expected raw bytes: 65129
+   Expected SHA-256: 777a2cc95947533484fa752922c7a97e0a85023eb11d94b787a83df8419d04e0
+
+For each source, verify SHA-256 and exact byte count before copying. Create byte-identical copies with filenames My-Bills-H3-A-candidate.rules.txt and My-Bills-H3-A-candidate.test.js.txt. Only change the filename, NOT content: no code fences, newline normalization, headers, encoding conversions, markdown wrappers, or reformatting. Verify both output copies still match the expected SHA-256 and byte counts.
+
+Expose both existing copies as visible, downloadable AI Studio Artifacts using the platform's user-facing artifact mechanism (if metadata sidecars are required, mark userFacing: true). Do not add them to the project or GitHub. The prior report and config/run guide are already delivered, so do not regenerate them.
+
+Return a brief English confirmation listing both artifact filenames, bytes and SHA-256 matches. If the originals no longer exist or any hash fails, report precisely which original is missing/mismatched and STOP: do not reconstruct or pretend equivalence.

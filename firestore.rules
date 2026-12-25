@@ -21,6 +21,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidSlotId(slotId) {
+      return slotId is string && slotId.matches('^([0-9]|[12][0-9])$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -34,36 +38,25 @@ service cloud.firestore {
              period in ['MONTHLY', 'WEEKLY'];
     }
 
-    function isValidCurrencyFields(data) {
-      return (!('currencyCode' in data) || data.currencyCode == null)
-        ? (!('customCurrencyLabel' in data) || data.customCurrencyLabel == null)
-        : (data.currencyCode is string &&
-           data.currencyCode in ['TRY', 'USD', 'EUR', 'CUSTOM'] &&
-           (data.currencyCode == 'CUSTOM'
-             ? ('customCurrencyLabel' in data &&
-                data.customCurrencyLabel is string &&
-                data.customCurrencyLabel.size() >= 1 &&
-                data.customCurrencyLabel.size() <= 10 &&
-                data.customCurrencyLabel.trim().size() >= 1 &&
-                data.customCurrencyLabel.matches('^[^\\x00-\\x1F\\x7F]+$'))
-             : (!('customCurrencyLabel' in data) || data.customCurrencyLabel == null)));
+    function isValidCategory(category) {
+      return category is string &&
+             category in ['GROCERIES', 'CLEANING', 'TRANSPORT', 'SERVICES', 'CLOTHING_SHOES', 'OTHER'];
     }
 
-    function isValidLineItemEntry(item) {
-      return item is map &&
-             item.name is string &&
-             item.name.size() >= 1 &&
-             item.name.size() <= 80 &&
-             item.price is number &&
-             item.price > 0 &&
-             item.price <= 100000000 &&
-             item.category is string &&
-             item.category in ['GROCERIES', 'CLEANING', 'TRANSPORT', 'SERVICES', 'CLOTHING_SHOES', 'OTHER'] &&
-             (!('quantity' in item) || (item.quantity is int && item.quantity >= 1 && item.quantity <= 999999)) &&
-             (!('unitPrice' in item) || item.unitPrice == null || (item.unitPrice is number && item.unitPrice > 0 && item.unitPrice <= 100000000));
+    function isValidV2CurrencyFields(data) {
+      return data.currencyCode is string &&
+             data.currencyCode in ['TRY', 'USD', 'EUR', 'CUSTOM'] &&
+             (data.currencyCode == 'CUSTOM'
+               ? ('customCurrencyLabel' in data &&
+                  data.customCurrencyLabel is string &&
+                  data.customCurrencyLabel.size() >= 1 &&
+                  data.customCurrencyLabel.size() <= 10 &&
+                  data.customCurrencyLabel.trim().size() >= 1 &&
+                  data.customCurrencyLabel.matches('^[^\\x00-\\x1F\\x7F]+$'))
+               : (!('customCurrencyLabel' in data) || data.customCurrencyLabel == null));
     }
 
-    // Validation Helper: UserProfile
+    // Validation Helper: UserProfile (preserved from baseline)
     function isValidUserProfile(data) {
       return data.userId is string &&
              data.userId.size() >= 1 &&
@@ -77,40 +70,7 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
-    // Validation Helper: Invoice
-    function isValidInvoice(data) {
-      return data.userId is string &&
-             data.userId.size() >= 1 &&
-             data.userId.size() <= 128 &&
-             data.userId == request.auth.uid &&
-             data.title is string &&
-             data.title.size() >= 1 &&
-             data.title.size() <= 150 &&
-             data.amount is number &&
-             data.amount > 0 &&
-             data.amount <= 100000000 &&
-             data.categories is list &&
-             data.categories.size() >= 1 &&
-             data.categories.size() <= 6 &&
-             data.categories.hasOnly(['GROCERIES', 'CLEANING', 'TRANSPORT', 'SERVICES', 'CLOTHING_SHOES', 'OTHER']) &&
-             data.categories[0] is string &&
-             data.categories[0].size() >= 1 &&
-             data.categories[0].size() <= 30 &&
-             data.hasReceiptPhoto is bool &&
-             data.invoiceDateMs is int &&
-             data.invoiceDateMs > 0 &&
-             data.invoiceDateMs <= 4102444800000 &&
-             isValidCurrencyFields(data) &&
-             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
-             (!('receiptPhotoUri' in data) || data.receiptPhotoUri == null || (data.receiptPhotoUri is string && data.receiptPhotoUri.size() <= 1000)) &&
-             (!('lineItems' in data) || data.lineItems == null || (data.lineItems is list && data.lineItems.size() <= 30 && (data.lineItems.size() == 0 || isValidLineItemEntry(data.lineItems[0])))) &&
-             data.createdAt is timestamp &&
-             data.createdAt <= request.time &&
-             data.updatedAt is timestamp &&
-             data.updatedAt <= request.time;
-    }
-
-    // Validation Helper: IncomeRecord
+    // Validation Helper: IncomeRecord (preserved from baseline)
     function isValidIncome(data) {
       return data.userId is string &&
              data.userId.size() >= 1 &&
@@ -133,6 +93,173 @@ service cloud.firestore {
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
+    }
+
+    // Validation Helper: Candidate V2 Active Invoice Parent Metadata
+    // Excludes trusted scalar totals/categories/embedded arrays (amount, categories, lineItems, title).
+    function isValidV2ActiveInvoice(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'schemaVersion', 'state', 'revision', 'itemCount',
+               'invoiceDateMs', 'currencyCode', 'hasReceiptPhoto', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'schemaVersion', 'state', 'revision', 'itemCount',
+               'invoiceDateMs', 'currencyCode', 'customCurrencyLabel',
+               'hasReceiptPhoto', 'receiptPhotoUri', 'notes', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.schemaVersion is int &&
+             data.schemaVersion == 2 &&
+             data.state == 'ACTIVE' &&
+             data.revision is int &&
+             data.revision >= 1 &&
+             data.itemCount is int &&
+             data.itemCount >= 1 &&
+             data.itemCount <= 30 &&
+             data.invoiceDateMs is int &&
+             data.invoiceDateMs > 0 &&
+             data.invoiceDateMs <= 4102444800000 &&
+             isValidV2CurrencyFields(data) &&
+             data.hasReceiptPhoto is bool &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('receiptPhotoUri' in data) || data.receiptPhotoUri == null ||
+               (data.hasReceiptPhoto == true && data.receiptPhotoUri is string && data.receiptPhotoUri.size() <= 1000)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Validation Helper: Candidate V2 Terminal Logical-Deletion Tombstone
+    // Strips financial/receipt/note metadata while retaining ownership & monotone revision.
+    function isValidV2DeletedTombstone(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'schemaVersion', 'state', 'revision', 'itemCount',
+               'createdAt', 'updatedAt', 'deletedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'schemaVersion', 'state', 'revision', 'itemCount',
+               'createdAt', 'updatedAt', 'deletedAt'
+             ]) &&
+             data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.schemaVersion is int &&
+             data.schemaVersion == 2 &&
+             data.state == 'DELETED' &&
+             data.revision is int &&
+             data.revision >= 2 &&
+             data.itemCount is int &&
+             data.itemCount == 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time &&
+             data.deletedAt is timestamp &&
+             data.deletedAt <= request.time;
+    }
+
+    // Validation Helper: Candidate V2 Product Line-Item Document
+    // Bounded canonical slot 0..29, exact integer minor units (2 decimal places), overflow-safe line total check.
+    function isValidV2LineItem(data, userId, invoiceId, slotId) {
+      return data.keys().hasAll([
+               'userId', 'invoiceId', 'slot', 'revision',
+               'name', 'category', 'quantity', 'unitPriceMinor', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'invoiceId', 'slot', 'revision',
+               'name', 'category', 'quantity', 'unitPriceMinor', 'updatedAt'
+             ]) &&
+             data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.invoiceId is string &&
+             data.invoiceId == invoiceId &&
+             data.slot is int &&
+             data.slot >= 0 &&
+             data.slot <= 29 &&
+             slotId == string(data.slot) &&
+             data.revision is int &&
+             data.revision >= 1 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             data.name.trim().size() >= 1 &&
+             isValidCategory(data.category) &&
+             data.quantity is int &&
+             data.quantity >= 1 &&
+             data.quantity <= 999999 &&
+             data.unitPriceMinor is int &&
+             data.unitPriceMinor >= 1 &&
+             data.unitPriceMinor <= 10000000000 &&
+             (data.quantity * data.unitPriceMinor) <= 10000000000 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function parentPath(userId, invoiceId) {
+      return /databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId);
+    }
+
+    function lineItemPath(userId, invoiceId, slotStr) {
+      return /databases/$(database)/documents/users/$(userId)/invoices/$(invoiceId)/lineItems/$(slotStr);
+    }
+
+    // Boundary anchor check on parent create/update:
+    // Verifies slot 0 and slot (itemCount - 1) exist after commit at the exact target revision (2 cached calls).
+    // Blocks 0-child parent-only creates and parent-only revision bumps at server level.
+    // Note: Intermediate slots 1..(itemCount - 2) for itemCount >= 3 cannot all be checked within the 20-call batch quota
+    // and are verified fail-closed by the client assembler.
+    function hasBoundaryLineItemsAtRevision(userId, invoiceId, targetRevision, itemCount) {
+      let firstPath = lineItemPath(userId, invoiceId, '0');
+      let lastPath = lineItemPath(userId, invoiceId, string(itemCount - 1));
+      return existsAfter(firstPath) &&
+             getAfter(firstPath).data.revision == targetRevision &&
+             (itemCount == 1 || (existsAfter(lastPath) && getAfter(lastPath).data.revision == targetRevision));
+    }
+
+    function existingParentAdvancedTo(pPath, targetRevision) {
+      let pBefore = get(pPath).data;
+      return !('schemaVersion' in pBefore)
+        ? (targetRevision == 1)
+        : (pBefore.schemaVersion == 2 && pBefore.state == 'ACTIVE' && targetRevision == pBefore.revision + 1);
+    }
+
+    function isBoundToActiveParentRevisionChangeAfter(pPath, targetRevision, slot) {
+      let pAfter = getAfter(pPath).data;
+      return pAfter.schemaVersion == 2 &&
+             pAfter.state == 'ACTIVE' &&
+             pAfter.revision == targetRevision &&
+             slot < pAfter.itemCount &&
+             (!exists(pPath) ? targetRevision == 1 : existingParentAdvancedTo(pPath, targetRevision));
+    }
+
+    function isBoundToActiveParentRevisionChange(userId, invoiceId, targetRevision, slot) {
+      let pPath = parentPath(userId, invoiceId);
+      return existsAfter(pPath) &&
+             isBoundToActiveParentRevisionChangeAfter(pPath, targetRevision, slot);
+    }
+
+    function canDeleteV2LineItemAfter(pPath, slotId) {
+      let pAfter = getAfter(pPath).data;
+      return pAfter.schemaVersion == 2 &&
+             (
+               // Case A: Logical deletion batch (ACTIVE -> DELETED) or idempotent residual cleanup when already DELETED
+               pAfter.state == 'DELETED' ||
+               // Case B: Active shrink batch (slot >= new itemCount and parent revision strictly advanced)
+               (pAfter.state == 'ACTIVE' &&
+                int(slotId) >= pAfter.itemCount &&
+                exists(pPath) &&
+                existingParentAdvancedTo(pPath, pAfter.revision))
+             );
+    }
+
+    function canDeleteV2LineItem(userId, invoiceId, slotId) {
+      let pPath = parentPath(userId, invoiceId);
+      return existsAfter(pPath) &&
+             canDeleteV2LineItemAfter(pPath, slotId);
     }
 
     // Collection: /users/{userId}
@@ -160,37 +287,66 @@ service cloud.firestore {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(invoiceId);
         allow list: if isOwner(userId);
 
+        // Create: V2 ACTIVE revision 1 ONLY (blocks new legacy embedded array writes)
         allow create: if isOwner(userId) &&
                          isValidId(userId) &&
                          isValidId(invoiceId) &&
-                         incoming().keys().hasAll(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'notes', 'receiptPhotoUri', 'lineItems', 'currencyCode', 'customCurrencyLabel', 'createdAt', 'updatedAt']) &&
-                         isValidInvoice(incoming());
+                         isValidV2ActiveInvoice(incoming(), userId) &&
+                         incoming().revision == 1 &&
+                         hasBoundaryLineItemsAtRevision(userId, invoiceId, 1, incoming().itemCount);
 
+        // Update:
+        // 1. V2 ACTIVE -> V2 ACTIVE (strictly monotone revision + 1, boundary rows written at rev+1)
+        // 2. V2 ACTIVE -> V2 DELETED (terminal tombstone, revision + 1, strips financial metadata, slot 0 removed)
+        // 3. Legacy V1 (no schemaVersion) -> V2 ACTIVE revision 1 (explicit atomic on-demand upgrade, no mixed keys)
         allow update: if isOwner(userId) &&
                          isValidId(userId) &&
                          isValidId(invoiceId) &&
-                         isValidInvoice(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'title',
-                           'amount',
-                           'categories',
-                           'hasReceiptPhoto',
-                           'invoiceDateMs',
-                           'notes',
-                           'receiptPhotoUri',
-                           'lineItems',
-                           'currencyCode',
-                           'customCurrencyLabel',
-                           'updatedAt'
-                         ]);
+                         (
+                           ('schemaVersion' in existing() &&
+                            existing().schemaVersion == 2 &&
+                            existing().state == 'ACTIVE' &&
+                            incoming().revision == existing().revision + 1 &&
+                            ((isValidV2ActiveInvoice(incoming(), userId) &&
+                              hasBoundaryLineItemsAtRevision(userId, invoiceId, incoming().revision, incoming().itemCount)) ||
+                             (isValidV2DeletedTombstone(incoming(), userId) &&
+                              !existsAfter(lineItemPath(userId, invoiceId, '0'))))) ||
+                           (!('schemaVersion' in existing()) &&
+                            isValidV2ActiveInvoice(incoming(), userId) &&
+                            incoming().revision == 1 &&
+                            hasBoundaryLineItemsAtRevision(userId, invoiceId, 1, incoming().itemCount))
+                         );
 
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(invoiceId);
+        // Physical parent delete is DENIED for V2 (must use logical tombstone batch to prevent orphan children).
+        // Legacy V1 (embedded-only, no subcollection) physical delete remains owner-permitted.
+        allow delete: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(invoiceId) &&
+                         !('schemaVersion' in existing());
+
+        // Subcollection: /users/{userId}/invoices/{invoiceId}/lineItems/{slotId}
+        match /lineItems/{slotId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(invoiceId) && isValidSlotId(slotId);
+          allow list: if isOwner(userId) && isValidId(userId) && isValidId(invoiceId);
+
+          allow create, update: if isOwner(userId) &&
+                                   isValidId(userId) &&
+                                   isValidId(invoiceId) &&
+                                   isValidSlotId(slotId) &&
+                                   isValidV2LineItem(incoming(), userId, invoiceId, slotId) &&
+                                   isBoundToActiveParentRevisionChange(userId, invoiceId, incoming().revision, incoming().slot);
+
+          allow delete: if isOwner(userId) &&
+                           isValidId(userId) &&
+                           isValidId(invoiceId) &&
+                           isValidSlotId(slotId) &&
+                           canDeleteV2LineItem(userId, invoiceId, slotId);
+        }
       }
 
-      // Subcollection: /users/{userId}/incomes/{incomeId}
+      // Subcollection: /users/{userId}/incomes/{incomeId} (preserved from baseline)
       match /incomes/{incomeId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(incomeId);
         allow list: if isOwner(userId);

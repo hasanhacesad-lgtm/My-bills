@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +18,7 @@ import com.example.data.InvoiceCategory
 import com.example.data.InvoiceCurrencyCode
 import com.example.data.InvoiceDraftLogic
 import com.example.data.InvoiceLineItem
+import com.example.data.InvoiceStorageFormat
 import com.example.data.ValidatedInvoiceSnapshot
 import com.example.ui.screens.InvoiceEditorScreen
 import com.example.ui.theme.FawateeriTheme
@@ -279,5 +283,146 @@ class InvoiceEditorScreenTest {
         assertEquals(fixedDateMs, saved.invoiceDateMs)
         assertTrue(saved.hasReceiptPhoto)
         assertEquals("content://media/picker/99", saved.receiptPhotoUri)
+    }
+
+    @Test
+    fun `legacy mixed invoice shows reconciliation banner blocks save until confirmed then saves`() {
+        var savedId: String? = null
+        var savedSnapshot: ValidatedInvoiceSnapshot? = null
+        val legacyMixed = Invoice(
+            id = "legacy_mixed_1",
+            title = "مشتريات قديمة",
+            amount = 200.0,
+            categories = listOf(InvoiceCategory.GROCERIES.wireValue, InvoiceCategory.CLEANING.wireValue),
+            invoiceDateMs = 1_735_000_000_000L,
+            lineItems = emptyList(),
+            storageFormat = InvoiceStorageFormat.LEGACY_V1,
+        )
+
+        composeRule.setContent {
+            FawateeriTheme {
+                InvoiceEditorScreen(
+                    editingInvoice = legacyMixed,
+                    isSaving = false,
+                    onBack = {},
+                    onSave = { id, snap ->
+                        savedId = id
+                        savedSnapshot = snap
+                    },
+                    onDelete = {},
+                    capturedEditBase = legacyMixed.toEditBase(),
+                    editorSessionKey = "edit:legacy_mixed_1:1",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Reconciliation banner visible; enter valid row values first
+        composeRule.onNodeWithTag("legacy_reconciliation_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("row_name_0").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("row_name_0").performTextInput("مواد غذائية")
+        composeRule.onNodeWithTag("row_price_0").performScrollTo().performTextInput("200")
+        composeRule.onNodeWithTag("row_category_0").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("category_option_0_GROCERIES").performClick()
+        composeRule.waitForIdle()
+
+        // Saving BEFORE clicking reconciliation confirm must be blocked
+        composeRule.onNodeWithTag("save_invoice_button").performClick()
+        composeRule.waitForIdle()
+        assertNull(savedSnapshot)
+        composeRule.onNodeWithTag("editor_validation_error").assertIsDisplayed()
+
+        // Confirm legacy reconciliation -> banner disappears and Save succeeds with original legacy ID
+        composeRule.onNodeWithTag("legacy_reconcile_confirm_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("save_invoice_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("legacy_mixed_1", savedId)
+        assertNotNull(savedSnapshot)
+        assertEquals(20_000L, savedSnapshot!!.amountMinor)
+    }
+
+    @Test
+    fun `dirty draft survives background update and save failure and disappeared id never becomes create`() {
+        val originalInvoice = Invoice(
+            id = "inv_v2_latched",
+            title = "خبز",
+            amount = 20.0,
+            amountMinor = 2_000L,
+            storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+            schemaVersion = 2,
+            revision = 2,
+            categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+            invoiceDateMs = 1_735_000_000_000L,
+            currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+            lineItems = listOf(
+                InvoiceLineItem("خبز", 20.0, InvoiceCategory.GROCERIES.wireValue, 1, 20.0, slot = 0, unitPriceMinor = 2_000L, lineTotalMinor = 2_000L)
+            ),
+        )
+        var currentInvoiceState by mutableStateOf<Invoice?>(originalInvoice)
+        var isSavingState by mutableStateOf(false)
+        var savedId: String? = "unset"
+        var savedSnapshot: ValidatedInvoiceSnapshot? = null
+
+        composeRule.setContent {
+            FawateeriTheme {
+                InvoiceEditorScreen(
+                    editingInvoice = currentInvoiceState,
+                    isSaving = isSavingState,
+                    onBack = {},
+                    onSave = { id, snap ->
+                        savedId = id
+                        savedSnapshot = snap
+                    },
+                    onDelete = {},
+                    capturedEditBase = originalInvoice.toEditBase(),
+                    editorSessionKey = "edit:inv_v2_latched:1",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Make draft dirty
+        composeRule.onNodeWithTag("row_name_0").performTextClearance()
+        composeRule.onNodeWithTag("row_name_0").performTextInput("قهوة محمصة")
+        composeRule.onNodeWithTag("row_price_0").performTextClearance()
+        composeRule.onNodeWithTag("row_price_0").performTextInput("45.50")
+        composeRule.waitForIdle()
+
+        // 1. Background stream update arrives with a newer revision and different content
+        composeRule.runOnIdle {
+            currentInvoiceState = originalInvoice.copy(
+                title = "تحديث خلفي",
+                revision = 3,
+                amount = 99.0,
+                amountMinor = 9_900L,
+                lineItems = listOf(
+                    InvoiceLineItem("تحديث خلفي", 99.0, InvoiceCategory.GROCERIES.wireValue, 1, 99.0, slot = 0, unitPriceMinor = 9_900L, lineTotalMinor = 9_900L)
+                ),
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row_name_0").assertTextContains("قهوة محمصة")
+
+        // 2. Save attempt starts and fails (isSaving toggles true -> false)
+        composeRule.runOnIdle { isSavingState = true }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { isSavingState = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row_name_0").assertTextContains("قهوة محمصة")
+
+        // 3. Invoice disappears remotely (editingInvoice becomes null while editor stays open)
+        composeRule.runOnIdle { currentInvoiceState = null }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row_name_0").assertTextContains("قهوة محمصة")
+
+        // Clicking Save MUST pass the original latched invoice ID (NEVER null / NEVER a new Create)
+        composeRule.onNodeWithTag("save_invoice_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("inv_v2_latched", savedId)
+        assertNotNull(savedSnapshot)
+        assertEquals(4_550L, savedSnapshot!!.amountMinor)
     }
 }

@@ -165,7 +165,7 @@ object DashboardProjection {
         }
         val cycleExpensesMinor = sumInvoicesMinor(activeCycleTryInvoices)
         val remainingBalanceMinor = if (hasActiveCycle) {
-            cycleIncomeMinor - cycleExpensesMinor
+            InvoiceV2Codec.checkedSubtractMinor(cycleIncomeMinor, cycleExpensesMinor)
         } else {
             0L
         }
@@ -178,8 +178,8 @@ object DashboardProjection {
             null
         }
         val incomeDeltaPercent = if (hasActiveCycle && previousIncomeMinor != null && previousIncomeMinor > 0L) {
-            (((cycleIncomeMinor - previousIncomeMinor).toDouble() / previousIncomeMinor.toDouble()) * 100.0)
-                .roundToInt()
+            val diff = InvoiceV2Codec.checkedSubtractMinor(cycleIncomeMinor, previousIncomeMinor)
+            ((diff.toDouble() / previousIncomeMinor.toDouble()) * 100.0).roundToInt()
         } else {
             null
         }
@@ -203,7 +203,7 @@ object DashboardProjection {
             cycleStartLabel = activeStartLabel,
         )
 
-        // Search & currency-safe sort
+        // Full-history search & currency-safe sort (derived independently from current cycle)
         val filteredInvoices = filterAndSortInvoices(
             invoices = invoices,
             query = query,
@@ -277,7 +277,7 @@ object DashboardProjection {
 
     /**
      * Never compare unlike currency units numerically. Keep TRY first and preserve
-     * deterministic currency grouping when multiple currencies exist, sorting by amount
+     * deterministic currency grouping when multiple currencies exist, sorting by exact minor amount
      * strictly inside each currency bucket.
      */
     private fun sortByAmountWithinSameCurrency(
@@ -296,9 +296,9 @@ object DashboardProjection {
         orderedKeys.forEach { key ->
             val bucket = groups[key].orEmpty()
             val sortedBucket = if (descending) {
-                bucket.sortedWith(compareByDescending<Invoice> { toMinorSafe(it.amount) }.thenByDescending { it.invoiceDateMs })
+                bucket.sortedWith(compareByDescending<Invoice> { invoiceAmountMinorExact(it) }.thenByDescending { it.invoiceDateMs })
             } else {
-                bucket.sortedWith(compareBy<Invoice> { toMinorSafe(it.amount) }.thenByDescending { it.invoiceDateMs })
+                bucket.sortedWith(compareBy<Invoice> { invoiceAmountMinorExact(it) }.thenByDescending { it.invoiceDateMs })
             }
             result.addAll(sortedBucket)
         }
@@ -334,7 +334,7 @@ object DashboardProjection {
         val previousComparableInvoices = if (hasPreviousCycle) {
             val prevStart = previousIncome.recordedAtMs
             val prevFullEnd = activeIncome.recordedAtMs
-            val prevComparableEnd = minOf(prevFullEnd, prevStart + elapsedMs)
+            val prevComparableEnd = minOf(prevFullEnd, saturatingElapsedEnd(prevStart, elapsedMs))
             tryInvoices.filter { it.invoiceDateMs in prevStart until prevComparableEnd }
         } else {
             emptyList()
@@ -355,42 +355,49 @@ object DashboardProjection {
         var unallocatedCount = 0
 
         for (invoice in currentInvoices) {
-            val invMinor = toMinorSafe(invoice.amount)
+            val invMinor = invoiceAmountMinorExact(invoice)
             if (invMinor <= 0L) continue
 
             if (invoice.lineItems.isNotEmpty()) {
-                val itemsMinorSum = invoice.lineItems.sumOf { toMinorSafe(it.price) }
-                if (abs(itemsMinorSum - invMinor) <= 1L) {
+                val itemsMinorSum = sumLineItemsMinor(invoice.lineItems)
+                val exactMatch = if (invoice.isV2()) {
+                    itemsMinorSum == invMinor
+                } else {
+                    abs(itemsMinorSum - invMinor) <= 1L
+                }
+                if (exactMatch) {
                     invoice.lineItems.forEach { item ->
-                        val itemMinor = toMinorSafe(item.price)
+                        val itemMinor = lineItemAmountMinorExact(item)
                         if (itemMinor <= 0L) return@forEach
                         val cat = InvoiceCategory.fromWire(item.category)
-                        categoryTotals[cat] = (categoryTotals[cat] ?: 0L) + itemMinor
+                        categoryTotals[cat] = InvoiceV2Codec.checkedAddMinor(categoryTotals[cat] ?: 0L, itemMinor)
 
                         val norm = normalizeProductName(item.name)
                         if (norm.isNotEmpty()) {
                             val display = item.name.trim()
                             val catMap = categoryProducts.getOrPut(cat) { linkedMapOf() }
                             val prevCat = catMap[norm]
-                            catMap[norm] = (prevCat?.first ?: display) to ((prevCat?.second ?: 0L) + itemMinor)
+                            catMap[norm] = (prevCat?.first ?: display) to
+                                InvoiceV2Codec.checkedAddMinor(prevCat?.second ?: 0L, itemMinor)
 
                             val prevGlobal = globalProducts[norm]
-                            globalProducts[norm] = (prevGlobal?.first ?: display) to ((prevGlobal?.second ?: 0L) + itemMinor)
+                            globalProducts[norm] = (prevGlobal?.first ?: display) to
+                                InvoiceV2Codec.checkedAddMinor(prevGlobal?.second ?: 0L, itemMinor)
                         }
                     }
                 } else {
                     // Inconsistent legacy line-item subtotal -> report honestly as unallocated
-                    unallocatedMinor += invMinor
+                    unallocatedMinor = InvoiceV2Codec.checkedAddMinor(unallocatedMinor, invMinor)
                     unallocatedCount++
                 }
             } else {
                 val cats = invoice.parsedCategories()
                 if (cats.size == 1) {
                     val onlyCat = cats.first()
-                    categoryTotals[onlyCat] = (categoryTotals[onlyCat] ?: 0L) + invMinor
+                    categoryTotals[onlyCat] = InvoiceV2Codec.checkedAddMinor(categoryTotals[onlyCat] ?: 0L, invMinor)
                 } else {
                     // Legacy mixed invoice without lineItems -> never invent an equal split
-                    unallocatedMinor += invMinor
+                    unallocatedMinor = InvoiceV2Codec.checkedAddMinor(unallocatedMinor, invMinor)
                     unallocatedCount++
                 }
             }
@@ -400,15 +407,21 @@ object DashboardProjection {
         val previousProducts = mutableMapOf<String, Long>()
         if (hasPreviousCycle) {
             for (invoice in previousComparableInvoices) {
-                val invMinor = toMinorSafe(invoice.amount)
+                val invMinor = invoiceAmountMinorExact(invoice)
                 if (invoice.lineItems.isNotEmpty()) {
-                    val itemsMinorSum = invoice.lineItems.sumOf { toMinorSafe(it.price) }
-                    if (abs(itemsMinorSum - invMinor) <= 1L) {
+                    val itemsMinorSum = sumLineItemsMinor(invoice.lineItems)
+                    val exactMatch = if (invoice.isV2()) {
+                        itemsMinorSum == invMinor
+                    } else {
+                        abs(itemsMinorSum - invMinor) <= 1L
+                    }
+                    if (exactMatch) {
                         invoice.lineItems.forEach { item ->
-                            val itemMinor = toMinorSafe(item.price)
+                            val itemMinor = lineItemAmountMinorExact(item)
                             val norm = normalizeProductName(item.name)
                             if (norm.isNotEmpty() && itemMinor > 0L) {
-                                previousProducts[norm] = (previousProducts[norm] ?: 0L) + itemMinor
+                                previousProducts[norm] =
+                                    InvoiceV2Codec.checkedAddMinor(previousProducts[norm] ?: 0L, itemMinor)
                             }
                         }
                     }
@@ -424,7 +437,8 @@ object DashboardProjection {
             val (displayName, prodMinor) = pair
             val prevProdMinor = if (hasPreviousCycle) previousProducts[normName] ?: 0L else null
             val deltaPct = if (hasPreviousCycle && prevProdMinor != null && prevProdMinor > 0L) {
-                (((prodMinor - prevProdMinor).toDouble() / prevProdMinor.toDouble()) * 100.0).roundToInt()
+                val diff = InvoiceV2Codec.checkedSubtractMinor(prodMinor, prevProdMinor)
+                ((diff.toDouble() / prevProdMinor.toDouble()) * 100.0).roundToInt()
             } else {
                 null
             }
@@ -467,7 +481,9 @@ object DashboardProjection {
             emptyList()
         }
 
-        // Spending trend series across real same-period cycles (up to 4 points)
+        // Spending trend series across real same-period cycles (up to 4 points).
+        // Prior cycles use the matched elapsed interval capped by each prior cycle's real end
+        // so plotted points, percentage delta, and comparison label stay strictly consistent.
         val trendPoints = if (periodIncomesAsc.isNotEmpty()) {
             val windowIncomes = periodIncomesAsc.takeLast(4)
             windowIncomes.mapIndexed { idx, rec ->
@@ -476,7 +492,8 @@ object DashboardProjection {
                 val endExclusive = if (isLast) {
                     Long.MAX_VALUE
                 } else {
-                    windowIncomes[idx + 1].recordedAtMs
+                    val fullCycleEnd = windowIncomes[idx + 1].recordedAtMs
+                    minOf(fullCycleEnd, saturatingElapsedEnd(start, elapsedMs))
                 }
                 val cycleSum = sumInvoicesMinor(
                     tryInvoices.filter { it.invoiceDateMs >= start && it.invoiceDateMs < endExclusive }
@@ -494,8 +511,8 @@ object DashboardProjection {
         }
 
         val trendDeltaPercent = if (hasPreviousCycle && previousComparableTotalMinor != null && previousComparableTotalMinor > 0L) {
-            (((totalSpendMinor - previousComparableTotalMinor).toDouble() / previousComparableTotalMinor.toDouble()) * 100.0)
-                .roundToInt()
+            val diff = InvoiceV2Codec.checkedSubtractMinor(totalSpendMinor, previousComparableTotalMinor)
+            ((diff.toDouble() / previousComparableTotalMinor.toDouble()) * 100.0).roundToInt()
         } else {
             null
         }
@@ -543,14 +560,18 @@ object DashboardProjection {
             .lowercase()
     }
 
+    private fun saturatingElapsedEnd(startMs: Long, elapsedMs: Long): Long {
+        return if (startMs > Long.MAX_VALUE - elapsedMs) Long.MAX_VALUE else startMs + elapsedMs
+    }
+
     private fun aggregateForeignCurrencies(invoices: List<Invoice>): List<ForeignCurrencySubtotal> {
         if (invoices.isEmpty()) return emptyList()
         val grouped = linkedMapOf<String, Triple<InvoiceCurrencyCode, String, Pair<Long, Int>>>()
         invoices.forEach { inv ->
             val key = inv.currencyGroupingKey()
-            val minor = toMinorSafe(inv.amount)
+            val minor = invoiceAmountMinorExact(inv)
             val prev = grouped[key]
-            val nextMinor = (prev?.third?.first ?: 0L) + minor
+            val nextMinor = InvoiceV2Codec.checkedAddMinor(prev?.third?.first ?: 0L, minor)
             val nextCount = (prev?.third?.second ?: 0) + 1
             grouped[key] = Triple(inv.resolvedCurrencyCode(), inv.displayCurrencySymbol(), nextMinor to nextCount)
         }
@@ -567,14 +588,41 @@ object DashboardProjection {
     private fun sumInvoicesMinor(invoices: List<Invoice>): Long {
         var total = 0L
         for (inv in invoices) {
-            total += toMinorSafe(inv.amount)
+            total = InvoiceV2Codec.checkedAddMinor(total, invoiceAmountMinorExact(inv))
         }
         return total
     }
 
+    private fun sumLineItemsMinor(items: List<InvoiceLineItem>): Long {
+        var total = 0L
+        for (item in items) {
+            total = InvoiceV2Codec.checkedAddMinor(total, lineItemAmountMinorExact(item))
+        }
+        return total
+    }
+
+    private fun invoiceAmountMinorExact(invoice: Invoice): Long {
+        val exact = invoice.amountMinor
+        if (exact != null) {
+            if (exact < 0L) throw InvoiceArithmeticOverflowException("Negative exact invoice minor amount")
+            return exact
+        }
+        return toMinorSafe(invoice.amount)
+    }
+
+    private fun lineItemAmountMinorExact(item: InvoiceLineItem): Long {
+        val exact = item.lineTotalMinor
+        if (exact != null) {
+            if (exact < 0L) throw InvoiceArithmeticOverflowException("Negative exact line-item minor amount")
+            return exact
+        }
+        return toMinorSafe(item.price)
+    }
+
     private fun toMinorSafe(amount: Double): Long {
         if (!amount.isFinite() || amount <= 0.0) return 0L
-        return InvoiceDraftLogic.doubleToMinorUnits(amount) ?: 0L
+        return InvoiceDraftLogic.doubleToMinorUnits(amount)
+            ?: throw InvoiceArithmeticOverflowException("Amount cannot be represented in exact minor units")
     }
 
     private fun computeElapsedDays(startMs: Long, endMs: Long, timeZone: TimeZone): Int {

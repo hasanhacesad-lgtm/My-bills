@@ -280,6 +280,100 @@ class InvoiceDraftTest {
     }
 
     @Test
+    fun `validateSnapshotForPersistence rejects three decimals and empty rows while V2 draft preserves exact minor units`() {
+        // 3-decimal amount must be rejected (no rounding)
+        var rejectedThreeDecimals = false
+        try {
+            InvoiceDraftLogic.validateSnapshotForPersistence(
+                title = "قهوة",
+                amount = 10.125,
+                categories = listOf(InvoiceCategory.GROCERIES),
+                lineItems = listOf(
+                    InvoiceLineItem("قهوة", 10.125, InvoiceCategory.GROCERIES.wireValue, 1, 10.125)
+                ),
+                currencyCode = InvoiceCurrencyCode.TRY,
+                customCurrencyLabel = null,
+                invoiceDateMs = 1_735_000_000_000L,
+            )
+        } catch (_: IllegalArgumentException) {
+            rejectedThreeDecimals = true
+        }
+        assertTrue(rejectedThreeDecimals)
+
+        // Empty line items rejected
+        var rejectedEmpty = false
+        try {
+            InvoiceDraftLogic.validateSnapshotForPersistence(
+                title = "فارغة",
+                amount = 10.0,
+                categories = listOf(InvoiceCategory.GROCERIES),
+                lineItems = emptyList(),
+                currencyCode = InvoiceCurrencyCode.TRY,
+                customCurrencyLabel = null,
+                invoiceDateMs = 1_735_000_000_000L,
+            )
+        } catch (_: IllegalArgumentException) {
+            rejectedEmpty = true
+        }
+        assertTrue(rejectedEmpty)
+
+        // Exact V2 minor units preserved without Double drift
+        val v2Invoice = Invoice(
+            id = "inv_v2_exact",
+            title = "قهوة",
+            amount = 59.97,
+            amountMinor = 5_997L,
+            storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+            schemaVersion = 2,
+            revision = 2,
+            categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+            invoiceDateMs = 1_735_000_000_000L,
+            currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+            lineItems = listOf(
+                InvoiceLineItem(
+                    name = "قهوة",
+                    price = 59.97,
+                    category = InvoiceCategory.GROCERIES.wireValue,
+                    quantity = 3,
+                    unitPrice = 19.99,
+                    unitPriceMinor = 1_999L,
+                    lineTotalMinor = 5_997L,
+                    slot = 0,
+                )
+            ),
+        )
+        val draft = InvoiceDraftLogic.draftFromInvoice(v2Invoice)
+        assertFalse(draft.legacyReconciliationRequired)
+        assertEquals(1, draft.rows.size)
+        assertEquals("3", draft.rows[0].quantityText)
+        assertEquals("19.99", draft.rows[0].unitPriceText)
+        assertEquals(InvoiceCategory.GROCERIES, draft.rows[0].category)
+
+        // Malformed V2 invoice (unknown category) must fail closed, never coerce to legacy default
+        val malformedV2 = v2Invoice.copy(
+            lineItems = listOf(
+                InvoiceLineItem(
+                    name = "قهوة",
+                    price = 10.0,
+                    category = "NOT_A_CATEGORY",
+                    quantity = 1,
+                    unitPrice = 10.0,
+                    unitPriceMinor = 1_000L,
+                    lineTotalMinor = 1_000L,
+                    slot = 0,
+                )
+            )
+        )
+        var threwIntegrity = false
+        try {
+            InvoiceDraftLogic.draftFromInvoice(malformedV2)
+        } catch (_: InvoiceDataIntegrityException) {
+            threwIntegrity = true
+        }
+        assertTrue(threwIntegrity)
+    }
+
+    @Test
     fun `bundled rubik font assets match official sha256 hashes, true OS2 weight classes, and Arabic glyph cmap`() {
         val rootDir = locateRepoRoot()
         val expectedFonts = listOf(

@@ -33,49 +33,119 @@
     },
     "Invoice": {
       "title": "Invoice",
-      "description": "A recorded daily payment or invoice with amount, categories, optional receipt photo URI, and optional line items.",
+      "description": "V2 invoice parent document stored at /users/{userId}/invoices/{invoiceId}. Represents either an ACTIVE V2 invoice parent (schemaVersion=2, state=ACTIVE, itemCount=1..30, currency/receipt/notes metadata; excludes trusted scalar totals/categories/title/embedded lineItems which are derived fail-closed from the lineItems subcollection) or a terminal DELETED tombstone (schemaVersion=2, state=DELETED, revision>=2, itemCount=0, financial metadata stripped, deletedAt set). Legacy V1 embedded-array documents (omitting schemaVersion) are read-only and owner-deletable or explicitly upgradeable on edit to V2 revision 1; new V1 writes and downgrades are denied. This blueprint documents the local H3-B schema contract only and is not a live deployment or schema migration.",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
           "description": "Firebase Auth UID of the owner."
         },
-        "title": {
+        "schemaVersion": {
+          "type": "integer",
+          "enum": [2],
+          "description": "Schema version marker (exact integer 2 for V2 ACTIVE and V2 DELETED documents; absent on read-only legacy V1 documents)."
+        },
+        "state": {
           "type": "string",
-          "description": "Summary title or comma-separated items purchased."
+          "enum": ["ACTIVE", "DELETED"],
+          "description": "Lifecycle state for V2 documents: ACTIVE for live invoices or DELETED for terminal tombstones."
         },
-        "amount": {
-          "type": "number",
-          "description": "Total payment amount in Turkish Lira (TRY)."
+        "revision": {
+          "type": "integer",
+          "description": "Strictly monotone optimistic-concurrency revision integer (>= 1 for ACTIVE; >= 2 for DELETED tombstone)."
         },
-        "categories": {
-          "type": "array",
-          "description": "One or more expense category codes (GROCERIES, CLEANING, TRANSPORT, SERVICES, OTHER)."
-        },
-        "hasReceiptPhoto": {
-          "type": "boolean",
-          "description": "Whether a receipt photo is associated with this invoice."
+        "itemCount": {
+          "type": "integer",
+          "description": "Exact canonical line-item count: 1..30 for ACTIVE documents (slots 0..itemCount-1), 0 for DELETED tombstones."
         },
         "invoiceDateMs": {
           "type": "integer",
-          "description": "Epoch milliseconds representing the invoice date."
+          "description": "Required on ACTIVE documents only (1..4102444800000 epoch ms); stripped on DELETED tombstones."
         },
-        "notes": {
+        "currencyCode": {
           "type": "string",
-          "description": "Optional free-form notes about the invoice."
+          "enum": ["TRY", "USD", "EUR", "CUSTOM"],
+          "description": "Required on ACTIVE documents only; stripped on DELETED tombstones."
+        },
+        "customCurrencyLabel": {
+          "type": "string",
+          "description": "Optional on ACTIVE documents only: required non-blank 1..10 char string (no control chars) when currencyCode is CUSTOM; omitted/null otherwise; stripped on DELETED tombstones."
+        },
+        "hasReceiptPhoto": {
+          "type": "boolean",
+          "description": "Required on ACTIVE documents only; stripped on DELETED tombstones."
         },
         "receiptPhotoUri": {
           "type": "string",
-          "description": "Optional local photo picker URI for the attached receipt image."
+          "description": "Optional on ACTIVE documents only (<= 1000 chars, allowed only when hasReceiptPhoto is true); stripped on DELETED tombstones."
         },
-        "lineItems": {
-          "type": "array",
-          "description": "Optional itemized breakdown entries containing name, price, and category."
+        "notes": {
+          "type": "string",
+          "description": "Optional free-form notes on ACTIVE documents only (<= 500 chars); stripped on DELETED tombstones."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+          "description": "Immutable server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Required on DELETED tombstones only; forbidden on ACTIVE documents."
+        }
+      },
+      "required": [
+        "userId",
+        "schemaVersion",
+        "state",
+        "revision",
+        "itemCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvoiceLineItem": {
+      "title": "InvoiceLineItem",
+      "description": "Canonical V2 product line-item document stored at /users/{userId}/invoices/{invoiceId}/lineItems/{slotId} for canonical decimal slotId '0'..'29'. Every write is atomically bound to an ACTIVE parent revision advance; exact integer minor-unit pricing (100 minor units = 1.00 major unit).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner (must match parent userId)."
+        },
+        "invoiceId": {
+          "type": "string",
+          "description": "Parent invoice document ID."
+        },
+        "slot": {
+          "type": "integer",
+          "description": "Canonical integer slot 0..29 matching document ID string(slot) and strictly less than parent itemCount."
+        },
+        "revision": {
+          "type": "integer",
+          "description": "Exact revision integer >= 1 matching the parent document revision."
+        },
+        "name": {
+          "type": "string",
+          "description": "Non-blank product name (1..80 characters)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["GROCERIES", "CLEANING", "TRANSPORT", "SERVICES", "CLOTHING_SHOES", "OTHER"],
+          "description": "Expense category code."
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Positive integer quantity in 1..999999."
+        },
+        "unitPriceMinor": {
+          "type": "integer",
+          "description": "Exact positive integer unit price in minor units (1..10000000000, with quantity * unitPriceMinor <= 10000000000)."
         },
         "updatedAt": {
           "type": "string",
@@ -85,12 +155,13 @@
       },
       "required": [
         "userId",
-        "title",
-        "amount",
-        "categories",
-        "hasReceiptPhoto",
-        "invoiceDateMs",
-        "createdAt",
+        "invoiceId",
+        "slot",
+        "revision",
+        "name",
+        "category",
+        "quantity",
+        "unitPriceMinor",
         "updatedAt"
       ]
     },
@@ -158,7 +229,11 @@
     },
     "/users/{userId}/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },
-      "description": "User-owned invoice records."
+      "description": "User-owned V2 invoice parent documents (ACTIVE or terminal DELETED tombstone) and read-only legacy V1 coexistence records."
+    },
+    "/users/{userId}/invoices/{invoiceId}/lineItems/{slotId}": {
+      "schema": { "$ref": "#/entities/InvoiceLineItem" },
+      "description": "User-owned V2 canonical product line items (slots '0'..'29') bound atomically to parent invoice revisions."
     },
     "/users/{userId}/incomes/{incomeId}": {
       "schema": { "$ref": "#/entities/IncomeRecord" },

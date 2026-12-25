@@ -12,37 +12,164 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
-class FawateeriRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth,
+data class RepositoryMetricsSnapshot(
+    val parentDocsRead: Long,
+    val childDocsRead: Long,
+    val childQueriesIssued: Long,
+    val cacheHits: Long,
+    val peakConcurrentChildQueries: Int,
+    val batchCommits: Long,
+    val batchWrites: Long,
+    val batchDeletes: Long,
+)
+
+class FawateeriRepository internal constructor(
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?,
+    private val invoiceDataSource: InvoiceDataSource,
+    private val currentUidProvider: () -> String?,
+    private val maxConcurrentChildHydrations: Int = DEFAULT_MAX_CONCURRENT_CHILD_HYDRATIONS,
+    private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
+    private val profileFlowProvider: ((String) -> Flow<UserProfile?>)? = null,
+    private val incomesFlowProvider: ((String) -> Flow<List<IncomeRecord>>)? = null,
+    private val workspaceInitProvider: (suspend (String) -> Result<Unit>)? = null,
+    private val periodUpdateProvider: (suspend (String, CyclePeriod) -> Result<Unit>)? = null,
 ) {
+    constructor(
+        db: FirebaseFirestore,
+        auth: FirebaseAuth = Firebase.auth,
+    ) : this(
+        db = db,
+        auth = auth,
+        invoiceDataSource = FirestoreInvoiceDataSource(db),
+        currentUidProvider = { auth.currentUser?.uid },
+    )
+
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        Firebase.auth,
     )
 
+    private data class RevisionCacheKey(
+        val uid: String,
+        val invoiceId: String,
+        val revision: Int,
+    )
+
+    private val verifiedCache = ConcurrentHashMap<RevisionCacheKey, Invoice>()
+    @Volatile
+    private var activeCacheUid: String? = null
+
+    private val parentDocsReadCount = AtomicLong(0L)
+    private val childDocsReadCount = AtomicLong(0L)
+    private val childQueriesIssuedCount = AtomicLong(0L)
+    private val cacheHitsCount = AtomicLong(0L)
+    private val activeChildQueries = AtomicInteger(0)
+    private val peakConcurrentChildQueries = AtomicInteger(0)
+    private val batchCommitsCount = AtomicLong(0L)
+    private val batchWritesCount = AtomicLong(0L)
+    private val batchDeletesCount = AtomicLong(0L)
+
+    fun metricsSnapshot(): RepositoryMetricsSnapshot = RepositoryMetricsSnapshot(
+        parentDocsRead = parentDocsReadCount.get(),
+        childDocsRead = childDocsReadCount.get(),
+        childQueriesIssued = childQueriesIssuedCount.get(),
+        cacheHits = cacheHitsCount.get(),
+        peakConcurrentChildQueries = peakConcurrentChildQueries.get(),
+        batchCommits = batchCommitsCount.get(),
+        batchWrites = batchWritesCount.get(),
+        batchDeletes = batchDeletesCount.get(),
+    )
+
+    fun resetMetrics() {
+        parentDocsReadCount.set(0L)
+        childDocsReadCount.set(0L)
+        childQueriesIssuedCount.set(0L)
+        cacheHitsCount.set(0L)
+        activeChildQueries.set(0)
+        peakConcurrentChildQueries.set(0)
+        batchCommitsCount.set(0L)
+        batchWritesCount.set(0L)
+        batchDeletesCount.set(0L)
+    }
+
+    fun clearSessionCache() {
+        verifiedCache.clear()
+        activeCacheUid = null
+    }
+
+    private fun ensureCacheScopedTo(uid: String) {
+        val current = activeCacheUid
+        if (current != null && current != uid) {
+            verifiedCache.clear()
+        }
+        activeCacheUid = uid
+    }
+
+    private fun evictOtherRevisions(uid: String, invoiceId: String, keepRevision: Int? = null) {
+        val iterator = verifiedCache.keys.iterator()
+        while (iterator.hasNext()) {
+            val key = iterator.next()
+            if (key.uid != uid || (key.invoiceId == invoiceId && key.revision != keepRevision)) {
+                iterator.remove()
+            }
+        }
+    }
+
     private fun requireUserId(expectedUserId: String? = null): String {
-        val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+        val uid = currentUidProvider()
+            ?: run {
+                clearSessionCache()
+                throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            }
         if (expectedUserId != null && uid != expectedUserId) {
+            clearSessionCache()
             throw IllegalStateException("Signed-in user changed; refusing cross-user access.")
         }
+        ensureCacheScopedTo(uid)
         return uid
+    }
+
+    private fun requireDb(): FirebaseFirestore =
+        requireNotNull(db) { "FirebaseFirestore instance unavailable" }
+
+    fun generatePendingInvoiceId(userId: String): String {
+        val uid = requireUserId(userId)
+        val generated = invoiceDataSource.generateInvoiceId(uid)
+        require(InvoiceV2Codec.isValidId(generated)) { "Generated invoice ID invalid" }
+        return generated
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId(userId)
+        val custom = profileFlowProvider
+        if (custom != null) {
+            emitAll(custom(uid))
+            return@flow
+        }
         val path = "users/$uid"
         emitAll(
-            db.collection("users").document(uid)
+            requireDb().collection("users").document(uid)
                 .snapshots()
                 .map { snapshot ->
                     if (snapshot.exists()) {
@@ -61,17 +188,54 @@ class FawateeriRepository(
         )
     }
 
-    fun observeInvoices(userId: String): Flow<List<Invoice>> = flow {
+    fun observeInvoices(userId: String): Flow<List<Invoice>> =
+        observeInvoicesWithCoverage(userId).map { it.invoices }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeInvoicesWithCoverage(userId: String): Flow<InvoiceObservation> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/invoices"
+        val semaphore = Semaphore(maxConcurrentChildHydrations.coerceIn(1, MAX_ALLOWED_CONCURRENCY))
+        var lastServerVerified: List<Invoice>? = null
+
         emitAll(
-            db.collection("users").document(uid).collection("invoices")
-                .orderBy("invoiceDateMs", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        Invoice::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            invoiceDataSource.observeInvoiceParents(uid)
+                .transformLatest { parentSnap ->
+                    requireUserId(uid)
+                    parentDocsReadCount.addAndGet(parentSnap.documents.size.toLong())
+
+                    // Never treat cold cache or local pending writes as authoritative.
+                    if (parentSnap.isFromCache || parentSnap.hasPendingWrites) {
+                        val previousVerified = lastServerVerified
+                        if (previousVerified != null) {
+                            emit(
+                                InvoiceObservation(
+                                    invoices = previousVerified,
+                                    isServerConfirmed = false,
+                                    isStaleUpdating = true,
+                                    coverageComplete = false,
+                                )
+                            )
+                        }
+                        return@transformLatest
+                    }
+
+                    val assembled = hydrateAuthoritativeParentSnapshot(
+                        uid = uid,
+                        rawParents = parentSnap.documents,
+                        semaphore = semaphore,
+                    )
+
+                    // Re-verify session identity before accepting or publishing result
+                    requireUserId(uid)
+                    lastServerVerified = assembled
+                    emit(
+                        InvoiceObservation(
+                            invoices = assembled,
+                            isServerConfirmed = true,
+                            isStaleUpdating = false,
+                            coverageComplete = true,
+                        )
                     )
                 }
                 .catch { error ->
@@ -81,11 +245,186 @@ class FawateeriRepository(
         )
     }
 
+    private suspend fun hydrateAuthoritativeParentSnapshot(
+        uid: String,
+        rawParents: List<RawDocument>,
+        semaphore: Semaphore,
+    ): List<Invoice> = coroutineScope {
+        val activeV2Parents = mutableListOf<InvoiceV2Codec.DecodedParent.V2Active>()
+        val legacyInvoices = mutableListOf<Invoice>()
+        val seenIds = HashSet<String>(rawParents.size)
+
+        for (rawParent in rawParents) {
+            if (rawParent.isFromCache || rawParent.hasPendingWrites) {
+                throw InvoiceDataIntegrityException(rawParent.id, "unconfirmed_parent_metadata")
+            }
+            if (!seenIds.add(rawParent.id)) {
+                throw InvoiceDataIntegrityException(rawParent.id, "duplicate_parent_doc_id")
+            }
+
+            when (val decoded = InvoiceV2Codec.decodeParentDocument(rawParent.id, rawParent.data, uid)) {
+                is InvoiceV2Codec.DecodedParent.V2Active -> {
+                    evictOtherRevisions(uid, decoded.invoiceId, keepRevision = decoded.revision)
+                    activeV2Parents.add(decoded)
+                }
+                is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                    // Recognized terminal tombstone: never visible, never exposes financial data.
+                    evictOtherRevisions(uid, decoded.invoiceId, keepRevision = null)
+                }
+                is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                    // Legacy V1 preserved read-only without automatic background writes.
+                    evictOtherRevisions(uid, decoded.invoice.id, keepRevision = null)
+                    legacyInvoices.add(decoded.invoice)
+                }
+                is InvoiceV2Codec.DecodedParent.Invalid -> {
+                    throw InvoiceDataIntegrityException(decoded.invoiceId, decoded.reason)
+                }
+            }
+        }
+
+        // Clean cache entries for invoices no longer present in the parent snapshot
+        val cacheIter = verifiedCache.keys.iterator()
+        while (cacheIter.hasNext()) {
+            val key = cacheIter.next()
+            if (key.uid != uid || key.invoiceId !in seenIds) {
+                cacheIter.remove()
+            }
+        }
+
+        val hydratedV2 = activeV2Parents.map { parent ->
+            async {
+                hydrateSingleV2Invoice(uid, parent, semaphore)
+            }
+        }.awaitAll()
+
+        (hydratedV2 + legacyInvoices).sortedWith(
+            compareByDescending<Invoice> { it.invoiceDateMs }.thenByDescending { it.id }
+        )
+    }
+
+    private suspend fun hydrateSingleV2Invoice(
+        uid: String,
+        initialParent: InvoiceV2Codec.DecodedParent.V2Active,
+        semaphore: Semaphore,
+    ): Invoice {
+        requireUserId(uid)
+        val cacheKey = RevisionCacheKey(uid, initialParent.invoiceId, initialParent.revision)
+        verifiedCache[cacheKey]?.let { cached ->
+            cacheHitsCount.incrementAndGet()
+            return cached
+        }
+
+        var currentParent = initialParent
+        var lastMismatchReason = ""
+
+        for (attempt in 0..MAX_HYDRATION_RETRIES) {
+            requireUserId(uid)
+            val childSnap = semaphore.withPermit {
+                val nowActive = activeChildQueries.incrementAndGet()
+                updatePeakConcurrency(nowActive)
+                try {
+                    childQueriesIssuedCount.incrementAndGet()
+                    val fetched = invoiceDataSource.getInvoiceLineItems(
+                        uid = uid,
+                        invoiceId = currentParent.invoiceId,
+                        fromServer = true,
+                    )
+                    childDocsReadCount.addAndGet(fetched.documents.size.toLong())
+                    fetched
+                } finally {
+                    activeChildQueries.decrementAndGet()
+                }
+            }
+
+            requireUserId(uid)
+
+            if (childSnap.isFromCache || childSnap.hasPendingWrites) {
+                throw InvoiceDataIntegrityException(
+                    currentParent.invoiceId,
+                    "child_snapshot_not_server_authoritative",
+                )
+            }
+
+            when (val assembled = InvoiceV2Codec.assembleV2Invoice(currentParent, childSnap.documents, uid)) {
+                is InvoiceV2Codec.AssembleV2Result.Success -> {
+                    requireUserId(uid)
+                    evictOtherRevisions(uid, currentParent.invoiceId, keepRevision = currentParent.revision)
+                    verifiedCache[RevisionCacheKey(uid, currentParent.invoiceId, currentParent.revision)] =
+                        assembled.invoice
+                    return assembled.invoice
+                }
+                is InvoiceV2Codec.AssembleV2Result.Corrupt -> {
+                    throw InvoiceDataIntegrityException(assembled.invoiceId, assembled.reason)
+                }
+                is InvoiceV2Codec.AssembleV2Result.RevisionMismatch -> {
+                    lastMismatchReason = assembled.reason
+                    if (attempt < MAX_HYDRATION_RETRIES) {
+                        if (retryDelayMs > 0L) delay(retryDelayMs)
+                        requireUserId(uid)
+                        // Re-fetch authoritative parent in case rows advanced ahead of the initial parent snapshot
+                        val refreshedParentRaw = invoiceDataSource.getInvoiceParent(
+                            uid = uid,
+                            invoiceId = currentParent.invoiceId,
+                            fromServer = true,
+                        )
+                        if (refreshedParentRaw != null) {
+                            parentDocsReadCount.incrementAndGet()
+                            when (val reDecoded = InvoiceV2Codec.decodeParentDocument(
+                                refreshedParentRaw.id,
+                                refreshedParentRaw.data,
+                                uid,
+                            )) {
+                                is InvoiceV2Codec.DecodedParent.V2Active -> {
+                                    currentParent = reDecoded
+                                    val refreshedKey = RevisionCacheKey(uid, reDecoded.invoiceId, reDecoded.revision)
+                                    verifiedCache[refreshedKey]?.let { cached ->
+                                        cacheHitsCount.incrementAndGet()
+                                        return cached
+                                    }
+                                }
+                                is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                                    throw InvoiceDataIntegrityException(
+                                        currentParent.invoiceId,
+                                        "invoice_deleted_during_hydration",
+                                    )
+                                }
+                                is InvoiceV2Codec.DecodedParent.Invalid -> {
+                                    throw InvoiceDataIntegrityException(reDecoded.invoiceId, reDecoded.reason)
+                                }
+                                is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                                    throw InvoiceDataIntegrityException(
+                                        currentParent.invoiceId,
+                                        "unexpected_legacy_during_v2_hydration",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        throw InvoiceDataIntegrityException(currentParent.invoiceId, lastMismatchReason)
+    }
+
+    private fun updatePeakConcurrency(current: Int) {
+        while (true) {
+            val prev = peakConcurrentChildQueries.get()
+            if (current <= prev) return
+            if (peakConcurrentChildQueries.compareAndSet(prev, current)) return
+        }
+    }
+
     fun observeIncomes(userId: String): Flow<List<IncomeRecord>> = flow {
         val uid = requireUserId(userId)
+        val custom = incomesFlowProvider
+        if (custom != null) {
+            emitAll(custom(uid))
+            return@flow
+        }
         val path = "users/$uid/incomes"
         emitAll(
-            db.collection("users").document(uid).collection("incomes")
+            requireDb().collection("users").document(uid).collection("incomes")
                 .orderBy("recordedAtMs", Query.Direction.ASCENDING)
                 .snapshots()
                 .map { snapshot ->
@@ -112,34 +451,38 @@ class FawateeriRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && db != null && currentUidProvider() == expectedUid) {
             handleFirestoreError(exceptionToLog, operationType, path)
         }
     }
 
     suspend fun ensureWorkspaceInitialized(userId: String): Result<Unit> {
+        val custom = workspaceInitProvider
+        if (custom != null) return custom(userId)
         val profilePath = "users/$userId"
         return try {
             val uid = requireUserId(userId)
-            val profileRef = db.collection("users").document(uid)
+            val profileRef = requireDb().collection("users").document(uid)
             val existingProfile = profileRef.get().await()
             if (existingProfile.exists()) {
                 return Result.success(Unit)
             }
-
-            // Initialize first-time user workspace with profile document ONLY (zero starter invoices/incomes).
-            // Existing user records for already-initialized profiles are left untouched.
             profileRef.set(buildInitialProfilePayload(uid)).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, profilePath)
+            if (db != null) handleFirestoreError(e, OperationType.WRITE, profilePath)
             Result.failure(e)
         }
     }
 
     companion object {
+        const val DEFAULT_MAX_CONCURRENT_CHILD_HYDRATIONS = 4
+        const val MAX_ALLOWED_CONCURRENCY = 4
+        const val MAX_HYDRATION_RETRIES = 2
+        const val DEFAULT_RETRY_DELAY_MS = 120L
+
         fun buildInitialProfilePayload(uid: String): Map<String, Any> = mapOf(
             "userId" to uid,
             "selectedPeriod" to CyclePeriod.MONTHLY.wireValue,
@@ -150,10 +493,12 @@ class FawateeriRepository(
     }
 
     suspend fun updateSelectedPeriod(userId: String, period: CyclePeriod): Result<Unit> {
+        val custom = periodUpdateProvider
+        if (custom != null) return custom(userId, period)
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
-            val ref = db.collection("users").document(uid)
+            val ref = requireDb().collection("users").document(uid)
             ref.update(
                 mapOf(
                     "selectedPeriod" to period.wireValue,
@@ -164,7 +509,7 @@ class FawateeriRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            if (db != null) handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -181,7 +526,8 @@ class FawateeriRepository(
         invoiceDateMs: Long = System.currentTimeMillis(),
         currencyCode: InvoiceCurrencyCode = InvoiceCurrencyCode.TRY,
         customCurrencyLabel: String? = null,
-    ): Result<Unit> {
+        pendingInvoiceId: String? = null,
+    ): Result<String> {
         var docPath = "users/$userId/invoices"
         return try {
             val uid = requireUserId(userId)
@@ -193,34 +539,93 @@ class FawateeriRepository(
                 currencyCode = currencyCode,
                 customCurrencyLabel = customCurrencyLabel,
                 invoiceDateMs = invoiceDateMs,
+                hasReceiptPhoto = hasReceiptPhoto,
+                receiptPhotoUri = receiptPhotoUri,
+                notes = notes,
+            )
+            val validatedLines = InvoiceV2Codec.validateLineItemsForV2Write(validated.lineItems)
+
+            val invoiceId = if (pendingInvoiceId != null) {
+                require(InvoiceV2Codec.isValidId(pendingInvoiceId)) { "Invalid pendingInvoiceId" }
+                pendingInvoiceId
+            } else {
+                invoiceDataSource.generateInvoiceId(uid)
+            }
+            require(InvoiceV2Codec.isValidId(invoiceId)) { "Generated invoice ID invalid" }
+            docPath = "users/$uid/invoices/$invoiceId"
+
+            // Reconcile pending create identity before issuing a retry write to prevent duplicates.
+            if (pendingInvoiceId != null) {
+                val existingParent = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                if (existingParent != null) {
+                    parentDocsReadCount.incrementAndGet()
+                    val decoded = InvoiceV2Codec.decodeParentDocument(existingParent.id, existingParent.data, uid)
+                    if (decoded is InvoiceV2Codec.DecodedParent.V2Active &&
+                        decoded.revision == 1 &&
+                        decoded.itemCount == validatedLines.size &&
+                        decoded.invoiceDateMs == validated.invoiceDateMs &&
+                        decoded.currencyCode == validated.currencyCode &&
+                        decoded.customCurrencyLabel == validated.customCurrencyLabel
+                    ) {
+                        val existingRows = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                        childDocsReadCount.addAndGet(existingRows.documents.size.toLong())
+                        val asm = InvoiceV2Codec.assembleV2Invoice(decoded, existingRows.documents, uid)
+                        if (asm is InvoiceV2Codec.AssembleV2Result.Success &&
+                            asm.invoice.amountMinor == validated.amountMinor &&
+                            asm.invoice.lineItems.size == validatedLines.size
+                        ) {
+                            requireUserId(uid)
+                            return Result.success(invoiceId)
+                        }
+                    }
+                    throw InvoiceConflictException("تم حفظ هذه الفاتورة مسبقاً أو تغيّرت حالتها")
+                }
+            }
+
+            val parentPayload = InvoiceV2Codec.encodeV2ActiveParent(
+                userId = uid,
+                revision = 1,
+                itemCount = validatedLines.size,
+                invoiceDateMs = validated.invoiceDateMs,
+                currencyCode = validated.currencyCode,
+                customCurrencyLabel = validated.customCurrencyLabel,
+                hasReceiptPhoto = validated.hasReceiptPhoto,
+                receiptPhotoUri = validated.receiptPhotoUri,
+                notes = validated.notes,
+                createdAtValue = FieldValue.serverTimestamp(),
+                updatedAtValue = FieldValue.serverTimestamp(),
             )
 
-            val docRef = db.collection("users").document(uid).collection("invoices").document()
-            docPath = docRef.path
+            val operations = ArrayList<InvoiceBatchOp>(validatedLines.size + 1)
+            operations.add(InvoiceBatchOp.SetParent(invoiceId, parentPayload))
+            validatedLines.forEachIndexed { slot, line ->
+                operations.add(
+                    InvoiceBatchOp.SetLineItem(
+                        invoiceId = invoiceId,
+                        slot = slot,
+                        payload = InvoiceV2Codec.encodeV2LineItem(
+                            userId = uid,
+                            invoiceId = invoiceId,
+                            slot = slot,
+                            revision = 1,
+                            line = line,
+                            updatedAtValue = FieldValue.serverTimestamp(),
+                        ),
+                    )
+                )
+            }
 
-            val rawPayload = mutableMapOf<String, Any?>(
-                "userId" to uid,
-                "title" to validated.title,
-                "amount" to validated.amount,
-                "categories" to validated.categories.map { it.wireValue },
-                "hasReceiptPhoto" to hasReceiptPhoto,
-                "invoiceDateMs" to validated.invoiceDateMs,
-                "notes" to notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() },
-                "receiptPhotoUri" to if (hasReceiptPhoto) receiptPhotoUri?.trim()?.take(1000)?.takeIf { it.isNotEmpty() } else null,
-                "lineItems" to validated.lineItems.map { it.toMap() }.takeIf { it.isNotEmpty() },
-                "currencyCode" to validated.currencyCode.wireValue,
-                "customCurrencyLabel" to validated.customCurrencyLabel,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            @Suppress("UNCHECKED_CAST")
-            val filteredPayload = rawPayload.filterValues { it != null } as Map<String, Any>
-            docRef.set(filteredPayload).await()
-            Result.success(Unit)
+            // Re-validate session UID before commit and after commit
+            requireUserId(uid)
+            invoiceDataSource.commitBatch(uid, operations)
+            recordBatchMetrics(writes = operations.size.toLong(), deletes = 0L)
+            requireUserId(uid)
+
+            Result.success(invoiceId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
+            if (db != null) handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -238,11 +643,16 @@ class FawateeriRepository(
         invoiceDateMs: Long,
         currencyCode: InvoiceCurrencyCode = InvoiceCurrencyCode.TRY,
         customCurrencyLabel: String? = null,
+        editBase: InvoiceEditBase? = null,
     ): Result<Unit> {
-        var docPath = "users/$userId/invoices/$invoiceId"
+        val docPath = "users/$userId/invoices/$invoiceId"
         return try {
             val uid = requireUserId(userId)
-            require(invoiceId.isNotBlank()) { "Invoice ID cannot be blank" }
+            require(InvoiceV2Codec.isValidId(invoiceId)) { "Invalid invoice ID" }
+            if (editBase != null) {
+                require(editBase.invoiceId == invoiceId) { "editBase invoiceId mismatch" }
+            }
+
             val validated = InvoiceDraftLogic.validateSnapshotForPersistence(
                 title = title,
                 amount = amount,
@@ -251,51 +661,278 @@ class FawateeriRepository(
                 currencyCode = currencyCode,
                 customCurrencyLabel = customCurrencyLabel,
                 invoiceDateMs = invoiceDateMs,
+                hasReceiptPhoto = hasReceiptPhoto,
+                receiptPhotoUri = receiptPhotoUri,
+                notes = notes,
             )
+            val validatedLines = InvoiceV2Codec.validateLineItemsForV2Write(validated.lineItems)
 
-            val docRef = db.collection("users").document(uid)
-                .collection("invoices").document(invoiceId)
-            docPath = docRef.path
+            val resolvedBase = editBase ?: run {
+                val rawParent = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                    ?: throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها")
+                parentDocsReadCount.incrementAndGet()
+                when (val decoded = InvoiceV2Codec.decodeParentDocument(rawParent.id, rawParent.data, uid)) {
+                    is InvoiceV2Codec.DecodedParent.V2Active -> InvoiceEditBase(
+                        invoiceId = decoded.invoiceId,
+                        storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                        baseRevision = decoded.revision,
+                        baseItemCount = decoded.itemCount,
+                        originalCreatedAt = decoded.createdAt,
+                        originalInvoiceDateMs = decoded.invoiceDateMs,
+                    )
+                    is InvoiceV2Codec.DecodedParent.LegacyV1 -> decoded.invoice.toEditBase()
+                    is InvoiceV2Codec.DecodedParent.V2DeletedTombstone ->
+                        throw InvoiceConflictException("تم حذف هذه الفاتورة مسبقاً ولا يمكن تعديلها")
+                    is InvoiceV2Codec.DecodedParent.Invalid ->
+                        throw InvoiceDataIntegrityException(decoded.invoiceId, decoded.reason)
+                }
+            }
 
-            val updateMap = mutableMapOf<String, Any?>(
-                "title" to validated.title,
-                "amount" to validated.amount,
-                "categories" to validated.categories.map { it.wireValue },
-                "hasReceiptPhoto" to hasReceiptPhoto,
-                "invoiceDateMs" to validated.invoiceDateMs,
-                "notes" to notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() },
-                "receiptPhotoUri" to if (hasReceiptPhoto) receiptPhotoUri?.trim()?.take(1000)?.takeIf { it.isNotEmpty() } else null,
-                "lineItems" to validated.lineItems.map { it.toMap() },
-                "currencyCode" to validated.currencyCode.wireValue,
-                "customCurrencyLabel" to validated.customCurrencyLabel,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            docRef.update(updateMap).await()
-            Result.success(Unit)
+            when (resolvedBase.storageFormat) {
+                InvoiceStorageFormat.V2_SUBCOLLECTION -> {
+                    val expectedBaseRev = resolvedBase.baseRevision
+                        ?: throw InvoiceConflictException("بيانات إصدار الفاتورة غير متوفرة")
+                    val currentRaw = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                        ?: throw InvoiceConflictException("تم حذف الفاتورة من جلسة أخرى")
+                    parentDocsReadCount.incrementAndGet()
+                    val currentDecoded = InvoiceV2Codec.decodeParentDocument(currentRaw.id, currentRaw.data, uid)
+                    if (currentDecoded !is InvoiceV2Codec.DecodedParent.V2Active) {
+                        throw InvoiceConflictException("تغيّرت حالة الفاتورة أو تم حذفها قبل الحفظ")
+                    }
+                    if (currentDecoded.revision != expectedBaseRev) {
+                        throw InvoiceConflictException("تم تعديل هذه الفاتورة من مكان آخر. أعد فتحها قبل الحفظ.")
+                    }
+
+                    val existingChildrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                    childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
+
+                    val nextRevision = try {
+                        Math.addExact(expectedBaseRev, 1)
+                    } catch (e: ArithmeticException) {
+                        throw InvoiceArithmeticOverflowException("Revision overflow", e)
+                    }
+
+                    val preservedCreatedAt = resolvedBase.originalCreatedAt ?: currentDecoded.createdAt
+                    val parentPayload = InvoiceV2Codec.encodeV2ActiveParent(
+                        userId = uid,
+                        revision = nextRevision,
+                        itemCount = validatedLines.size,
+                        invoiceDateMs = validated.invoiceDateMs,
+                        currencyCode = validated.currencyCode,
+                        customCurrencyLabel = validated.customCurrencyLabel,
+                        hasReceiptPhoto = validated.hasReceiptPhoto,
+                        receiptPhotoUri = validated.receiptPhotoUri,
+                        notes = validated.notes,
+                        createdAtValue = preservedCreatedAt,
+                        updatedAtValue = FieldValue.serverTimestamp(),
+                    )
+
+                    val operations = ArrayList<InvoiceBatchOp>(validatedLines.size + currentDecoded.itemCount + 1)
+                    operations.add(InvoiceBatchOp.SetParent(invoiceId, parentPayload))
+                    validatedLines.forEachIndexed { slot, line ->
+                        operations.add(
+                            InvoiceBatchOp.SetLineItem(
+                                invoiceId = invoiceId,
+                                slot = slot,
+                                payload = InvoiceV2Codec.encodeV2LineItem(
+                                    userId = uid,
+                                    invoiceId = invoiceId,
+                                    slot = slot,
+                                    revision = nextRevision,
+                                    line = line,
+                                    updatedAtValue = FieldValue.serverTimestamp(),
+                                ),
+                            )
+                        )
+                    }
+
+                    // Collect every obsolete slot >= new itemCount (both canonical & any unexpected live slots)
+                    val obsoleteSlots = linkedSetOf<Int>()
+                    for (slot in validatedLines.size until currentDecoded.itemCount) {
+                        obsoleteSlots.add(slot)
+                    }
+                    for (doc in existingChildrenSnap.documents) {
+                        val parsedSlot = doc.id.toIntOrNull()
+                        if (parsedSlot != null && parsedSlot >= validatedLines.size && parsedSlot < InvoiceV2Codec.MAX_LINE_ITEMS) {
+                            obsoleteSlots.add(parsedSlot)
+                        }
+                    }
+                    for (obsoleteSlot in obsoleteSlots.sorted()) {
+                        operations.add(InvoiceBatchOp.DeleteLineItem(invoiceId, obsoleteSlot))
+                    }
+
+                    requireUserId(uid)
+                    invoiceDataSource.commitBatch(uid, operations)
+                    recordBatchMetrics(
+                        writes = (1 + validatedLines.size).toLong(),
+                        deletes = obsoleteSlots.size.toLong(),
+                    )
+                    requireUserId(uid)
+                    evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                    Result.success(Unit)
+                }
+
+                InvoiceStorageFormat.LEGACY_V1 -> {
+                    // Explicit compare-and-set atomic upgrade from Legacy V1 -> V2 revision 1
+                    val expectedFingerprint = resolvedBase.legacyFingerprint
+                    requireUserId(uid)
+                    invoiceDataSource.upgradeLegacyV1ToV2Cas(uid, invoiceId) { currentServerParent ->
+                        val raw = currentServerParent
+                            ?: throw InvoiceConflictException("تم حذف الفاتورة السابقة قبل التحديث")
+                        val decoded = InvoiceV2Codec.decodeParentDocument(raw.id, raw.data, uid)
+                        if (decoded !is InvoiceV2Codec.DecodedParent.LegacyV1) {
+                            throw InvoiceConflictException("تم تحديث الفاتورة السابقة مسبقاً من جلسة أخرى")
+                        }
+                        if (expectedFingerprint != null && decoded.invoice.legacyFingerprint != expectedFingerprint) {
+                            throw InvoiceConflictException("تغيّرت بيانات الفاتورة السابقة قبل الحفظ. أعد فتحها.")
+                        }
+                        val preservedCreatedAt = decoded.invoice.createdAt
+                            ?: throw InvoiceDataIntegrityException(invoiceId, "legacy_missing_createdAt")
+                        val v2ParentPayload = InvoiceV2Codec.encodeV2ActiveParent(
+                            userId = uid,
+                            revision = 1,
+                            itemCount = validatedLines.size,
+                            invoiceDateMs = validated.invoiceDateMs,
+                            currencyCode = validated.currencyCode,
+                            customCurrencyLabel = validated.customCurrencyLabel,
+                            hasReceiptPhoto = validated.hasReceiptPhoto,
+                            receiptPhotoUri = validated.receiptPhotoUri,
+                            notes = validated.notes,
+                            createdAtValue = preservedCreatedAt,
+                            updatedAtValue = FieldValue.serverTimestamp(),
+                        )
+                        val v2LinePayloads = validatedLines.mapIndexed { slot, line ->
+                            slot to InvoiceV2Codec.encodeV2LineItem(
+                                userId = uid,
+                                invoiceId = invoiceId,
+                                slot = slot,
+                                revision = 1,
+                                line = line,
+                                updatedAtValue = FieldValue.serverTimestamp(),
+                            )
+                        }
+                        v2ParentPayload to v2LinePayloads
+                    }
+                    recordBatchMetrics(writes = (1 + validatedLines.size).toLong(), deletes = 0L)
+                    requireUserId(uid)
+                    evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                    Result.success(Unit)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            if (db != null) handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteInvoice(userId: String, invoiceId: String): Result<Unit> {
-        var docPath = "users/$userId/invoices/$invoiceId"
+    suspend fun deleteInvoice(
+        userId: String,
+        invoiceId: String,
+        editBase: InvoiceEditBase? = null,
+    ): Result<Unit> {
+        val docPath = "users/$userId/invoices/$invoiceId"
         return try {
             val uid = requireUserId(userId)
-            require(invoiceId.isNotBlank()) { "Invoice ID cannot be blank" }
-            val docRef = db.collection("users").document(uid)
-                .collection("invoices").document(invoiceId)
-            docPath = docRef.path
-            docRef.delete().await()
-            Result.success(Unit)
+            require(InvoiceV2Codec.isValidId(invoiceId)) { "Invalid invoice ID" }
+            if (editBase != null) {
+                require(editBase.invoiceId == invoiceId) { "editBase invoiceId mismatch" }
+            }
+
+            val currentRaw = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                ?: throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها مسبقاً")
+            parentDocsReadCount.incrementAndGet()
+
+            when (val decoded = InvoiceV2Codec.decodeParentDocument(currentRaw.id, currentRaw.data, uid)) {
+                is InvoiceV2Codec.DecodedParent.V2Active -> {
+                    if (editBase != null) {
+                        if (editBase.storageFormat != InvoiceStorageFormat.V2_SUBCOLLECTION ||
+                            editBase.baseRevision != decoded.revision
+                        ) {
+                            throw InvoiceConflictException("تم تعديل الفاتورة من جلسة أخرى قبل الحذف")
+                        }
+                    }
+                    val existingChildrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                    childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
+
+                    val nextRevision = try {
+                        Math.addExact(decoded.revision, 1)
+                    } catch (e: ArithmeticException) {
+                        throw InvoiceArithmeticOverflowException("Revision overflow", e)
+                    }
+                    val tombstonePayload = InvoiceV2Codec.encodeV2DeletedTombstone(
+                        userId = uid,
+                        revision = nextRevision,
+                        createdAtValue = decoded.createdAt,
+                        updatedAtValue = FieldValue.serverTimestamp(),
+                        deletedAtValue = FieldValue.serverTimestamp(),
+                    )
+
+                    val slotsToDelete = linkedSetOf<Int>()
+                    for (slot in 0 until decoded.itemCount) {
+                        slotsToDelete.add(slot)
+                    }
+                    for (doc in existingChildrenSnap.documents) {
+                        val parsed = doc.id.toIntOrNull()
+                        if (parsed != null && parsed in 0 until InvoiceV2Codec.MAX_LINE_ITEMS) {
+                            slotsToDelete.add(parsed)
+                        }
+                    }
+
+                    val operations = ArrayList<InvoiceBatchOp>(1 + slotsToDelete.size)
+                    operations.add(InvoiceBatchOp.SetParent(invoiceId, tombstonePayload))
+                    for (slot in slotsToDelete.sorted()) {
+                        operations.add(InvoiceBatchOp.DeleteLineItem(invoiceId, slot))
+                    }
+
+                    requireUserId(uid)
+                    invoiceDataSource.commitBatch(uid, operations)
+                    recordBatchMetrics(writes = 1L, deletes = slotsToDelete.size.toLong())
+                    requireUserId(uid)
+                    evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                    Result.success(Unit)
+                }
+
+                is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                    if (editBase != null) {
+                        if (editBase.storageFormat != InvoiceStorageFormat.LEGACY_V1) {
+                            throw InvoiceConflictException("تغيّر تنسيق الفاتورة قبل الحذف")
+                        }
+                        if (editBase.legacyFingerprint != null &&
+                            editBase.legacyFingerprint != decoded.invoice.legacyFingerprint
+                        ) {
+                            throw InvoiceConflictException("تغيّرت الفاتورة السابقة قبل الحذف")
+                        }
+                    }
+                    requireUserId(uid)
+                    invoiceDataSource.deleteLegacyParent(uid, invoiceId)
+                    recordBatchMetrics(writes = 0L, deletes = 1L)
+                    requireUserId(uid)
+                    evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                    Result.success(Unit)
+                }
+
+                is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                    throw InvoiceConflictException("تم حذف هذه الفاتورة مسبقاً")
+                }
+
+                is InvoiceV2Codec.DecodedParent.Invalid -> {
+                    throw InvoiceDataIntegrityException(decoded.invoiceId, decoded.reason)
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
+            if (db != null) handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
+    }
+
+    private fun recordBatchMetrics(writes: Long, deletes: Long) {
+        batchCommitsCount.incrementAndGet()
+        batchWritesCount.addAndGet(writes)
+        batchDeletesCount.addAndGet(deletes)
     }
 
     suspend fun addIncome(
@@ -314,7 +951,7 @@ class FawateeriRepository(
             val cleanLabel = cycleLabel.trim().take(40)
             require(cleanLabel.isNotEmpty()) { "Cycle label cannot be empty" }
 
-            val docRef = db.collection("users").document(uid).collection("incomes").document()
+            val docRef = requireDb().collection("users").document(uid).collection("incomes").document()
             docPath = docRef.path
 
             val rawPayload = mutableMapOf<String, Any?>(
@@ -335,7 +972,7 @@ class FawateeriRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
+            if (db != null) handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -345,7 +982,7 @@ class FawateeriRepository(
         return try {
             val uid = requireUserId(userId)
             require(incomeId.isNotBlank()) { "Income ID cannot be blank" }
-            val docRef = db.collection("users").document(uid)
+            val docRef = requireDb().collection("users").document(uid)
                 .collection("incomes").document(incomeId)
             docPath = docRef.path
             docRef.delete().await()
@@ -353,7 +990,7 @@ class FawateeriRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
+            if (db != null) handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

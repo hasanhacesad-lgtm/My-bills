@@ -1,0 +1,119 @@
+<resources>
+    <string name="app_name">فواتيري</string>
+
+    <!-- Header & Search -->
+    <string name="home_title">الفواتير</string>
+    <string name="home_subtitle">سجّل مدفوعاتك اليومية.</string>
+    <string name="search_button_cd">بحث عن فاتورة أو منتج</string>
+    <string name="search_placeholder">ابحث عن منتج أو فاتورة</string>
+    <string name="clear_search_cd">مسح البحث</string>
+
+    <!-- Hero Balance & Income History Carousel -->
+    <string name="remaining_balance_label">الرصيد المتبقي</string>
+    <string name="cycle_start_prefix">بداية الدورة: %1$s</string>
+    <string name="period_weekly">أسبوعي</string>
+    <string name="period_monthly">شهري</string>
+    <string name="add_new_income">إضافة دخل جديد</string>
+    <string name="income_amount_label">مبلغ الدخل</string>
+    <string name="total_expenses_label">إجمالي المصروفات</string>
+    <string name="spending_today">اليوم</string>
+    <string name="spending_this_week">هذا الأسبوع</string>
+    <string name="spending_this_month">هذا الشهر</string>
+
+    <string name="income_history_title">سجل الدخل</string>
+    <string name="income_history_monthly_subtitle">سجلات الدخل الشهري (₺)</string>
+    <string name="income_history_weekly_subtitle">سجلات الدخل الأسبوعي (₺)</string>
+    <string name="previous_cycle_prefix">الدورة السابقة: ₺%1$s</string>
+    <string name="previous_cycle_empty">الدورة السابقة: —</string>
+    <string name="carousel_balance_cd">الرصيد الحالي</string>
+    <string name="carousel_history_cd">سجل الدخل</string>
+
+    <!-- Recent Invoices -->
+    <string name="recent_invoices_title">أحدث الفواتير</string>
+    <string name="invoice_count_format">%1$d فواتير</string>
+    <string name="invoice_count_single">فاتورة واحدة</string>
+    <string name="invoice_count_dual">فاتورتان</string>
+    <string name="invoice_count_many">%1$d فاتورة</string>
+    <string name="sort_invoices_cd">ترتيب الفواتير</string>
+    <string name="sort_newest">الأحدث أولاً</string>
+    <string name="sort_highest">الأعلى مبلغاً</string>
+    <string name="sort_lowest">الأقل مبلغاً</string>
+    <string name="receipt_photo_attached_cd">توجد صورة مرفقة</string>
+
+    <!-- Categories -->
+    <string name="cat_groceries">مواد غذائية</string>
+    <string name="cat_cleaning">منظفات</string>
+    <string name="cat_transport">مواصلات</string>
+    <string name="cat_services">خدمات</string>
+    <string name="cat_other">أخرى</string>
+    <string name="cat_mixed">مختلطة</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_invoices_cd">الفواتير</string>
+    <string name="nav_add_invoice_cd">إضافة فاتورة</string>
+    <string name="nav_analytics_cd">التحليلات</string>
+
+    <!-- Invoice Editor -->
+    <string name="editor_new_title">فاتورة جديدة</string>
+    <string name="editor_edit_title">تعديل الفاتورة</string>
+    <string name="editor_title_label">وصف الفاتورة أو المنتجات</string>
+    <string name="editor_title_placeholder">مثال: خبز، صابون، قهوة</string>
+    <string name="editor_amount_label">المبلغ الإجمالي (₺)</string>
+    <string name="editor_amount_placeholder">0.00</string>
+    <string name="editor_categories_label">التصنيف (يمكن اختيار أكثر من تصنيف)</string>
+    <string name="editor_line_items_toggle">تفصيل المنتجات</string>
+    <string name="editor_item_name_placeholder">اسم المنتج</string>
+    <string name="editor_item_price_placeholder">السعر</string>
+    <string name="editor_add_item">إضافة منتج</string>
+    <string name="editor_notes_label">ملاحظات إضافية</string>
+    <string name="editor_notes_placeholder">أضف ملاحظة اختيارية...</string>
+    <string name="editor_attach_receipt">إرفاق صورة الإيصال</string>
+    <string name="editor_change_receipt">تغيير صورة الإيصال</string>
+    <string name="editor_remove_receipt">إزالة الصورة</string>
+    <string name="editor_save">حفظ الفاتورة</string>
+    <string name="editor_delete">حذف الفاتورة</string>
+    <string name="back_cd">رجوع</string>
+
+    <!-- Income Entry -->
+    <string name="income_entry_title">إضافة دخل جديد</string>
+    <string name="income_entry_subtitle">سجّل دخلك لتحديث الرصيد المتبقي ومخطط الدخل.</string>
+    <string name="income_amount_input_label">مبلغ الدخل (₺)</string>
+    <string name="income_cycle_type_label">نوع الدورة</string>
+    <string name="income_cycle_name_label">اسم الدورة</string>
+    <string name="income_cycle_name_placeholder">مثال: ديسمبر أو الأسبوع ٤</string>
+    <string name="income_source_label">المصدر (اختياري)</string>
+    <string name="income_source_placeholder">مثال: راتب شهري، عمل حر</string>
+    <string name="income_save">حفظ الدخل</string>
+    <string name="income_recent_records">سجلات الدخل المسجلة</string>
+
+    <!-- Analytics -->
+    <string name="analytics_title">التحليلات</string>
+    <string name="analytics_subtitle">ملخص مصروفاتك وتوزيع الفئات.</string>
+    <string name="analytics_total_spent">إجمالي المصروفات</string>
+    <string name="analytics_savings_rate">نسبة المتبقي</string>
+    <string name="analytics_by_category">التوزيع حسب الفئة</string>
+    <string name="analytics_daily_trend">الإنفاق اليومي الأخير</string>
+    <string name="analytics_avg_invoice">متوسط الفاتورة</string>
+    <string name="analytics_invoice_total_count">عدد الفواتير</string>
+
+    <!-- Auth & Account -->
+    <string name="auth_welcome_title">فواتيري</string>
+    <string name="auth_welcome_subtitle">سجّل مدفوعاتك اليومية، تتبع دخلك الشهري والأسبوعي، وابقَ على اطلاع برصيدك المتبقي من أي جهاز.</string>
+    <string name="auth_sign_in_google">تسجيل الدخول عبر Google</string>
+    <string name="auth_feature_sync">مزامنة سحابية فورية وآمنة</string>
+    <string name="auth_feature_balance">تتبع فوري للرصيد والدخل</string>
+    <string name="auth_feature_analytics">تحليلات مصنّفة لكل فاتورة</string>
+    <string name="account_sign_out">تسجيل الخروج</string>
+    <string name="account_menu_cd">الحساب</string>
+
+    <!-- Empty & Error States -->
+    <string name="empty_invoices_title">لا توجد فواتير بعد</string>
+    <string name="empty_invoices_body">اضغط على زر الإضافة بالأسفل لتسجيل أول فاتورة يومية.</string>
+    <string name="empty_search_title">لا توجد نتائج مطابقة</string>
+    <string name="empty_search_body">جرّب البحث باسم منتج أو تصنيف آخر.</string>
+    <string name="error_retry">إعادة المحاولة</string>
+    <string name="validation_title_required">يرجى إدخال وصف للفاتورة</string>
+    <string name="validation_amount_invalid">يرجى إدخال مبلغ صحيح أكبر من صفر</string>
+    <string name="validation_category_required">يرجى اختيار تصنيف واحد على الأقل</string>
+    <string name="validation_cycle_required">يرجى إدخال اسم الدورة</string>
+</resources>

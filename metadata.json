@@ -1,0 +1,6 @@
+{
+  "name": "فواتيري",
+  "description": "تطبيق عربي لتتبع الفواتير والمصروفات اليومية وإدارة الدخل الشهري والأسبوعي مع تحليلات بيانية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

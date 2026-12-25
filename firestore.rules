@@ -1,0 +1,192 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPeriodType(period) {
+      return period is string && period.size() >= 1 && period.size() <= 20 &&
+             period in ['MONTHLY', 'WEEKLY'];
+    }
+
+    // Validation Helper: UserProfile
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             isValidPeriodType(data.selectedPeriod) &&
+             data.seededDefaults is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Validation Helper: Invoice
+    function isValidInvoice(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 150 &&
+             data.amount is number &&
+             data.amount > 0 &&
+             data.amount <= 100000000 &&
+             data.categories is list &&
+             data.categories.size() >= 1 &&
+             data.categories.size() <= 5 &&
+             data.categories[0] is string &&
+             data.categories[0].size() >= 1 &&
+             data.categories[0].size() <= 30 &&
+             data.hasReceiptPhoto is bool &&
+             data.invoiceDateMs is int &&
+             data.invoiceDateMs > 0 &&
+             data.invoiceDateMs <= 4102444800000 &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('receiptPhotoUri' in data) || data.receiptPhotoUri == null || (data.receiptPhotoUri is string && data.receiptPhotoUri.size() <= 1000)) &&
+             (!('lineItems' in data) || data.lineItems == null || (data.lineItems is list && data.lineItems.size() <= 30 && (data.lineItems.size() == 0 || data.lineItems[0] is map))) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Validation Helper: IncomeRecord
+    function isValidIncome(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.amount is number &&
+             data.amount > 0 &&
+             data.amount <= 100000000 &&
+             isValidPeriodType(data.periodType) &&
+             data.cycleLabel is string &&
+             data.cycleLabel.size() >= 1 &&
+             data.cycleLabel.size() <= 40 &&
+             data.cycleStartLabel is string &&
+             data.cycleStartLabel.size() <= 60 &&
+             (!('source' in data) || data.source == null || (data.source is string && data.source.size() <= 120)) &&
+             data.recordedAtMs is int &&
+             data.recordedAtMs > 0 &&
+             data.recordedAtMs <= 4102444800000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Collection: /users/{userId}
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'selectedPeriod', 'seededDefaults', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'selectedPeriod', 'seededDefaults', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['selectedPeriod', 'seededDefaults', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: /users/{userId}/invoices/{invoiceId}
+      match /invoices/{invoiceId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(invoiceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(invoiceId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'notes', 'receiptPhotoUri', 'lineItems', 'createdAt', 'updatedAt']) &&
+                         isValidInvoice(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoice(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title',
+                           'amount',
+                           'categories',
+                           'hasReceiptPhoto',
+                           'invoiceDateMs',
+                           'notes',
+                           'receiptPhotoUri',
+                           'lineItems',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(invoiceId);
+      }
+
+      // Subcollection: /users/{userId}/incomes/{incomeId}
+      match /incomes/{incomeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(incomeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(incomeId) &&
+                         incoming().keys().hasAll(['userId', 'amount', 'periodType', 'cycleLabel', 'cycleStartLabel', 'recordedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'amount', 'periodType', 'cycleLabel', 'cycleStartLabel', 'source', 'recordedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidIncome(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(incomeId) &&
+                         isValidIncome(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'amount',
+                           'periodType',
+                           'cycleLabel',
+                           'cycleStartLabel',
+                           'source',
+                           'recordedAtMs',
+                           'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(incomeId);
+      }
+    }
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User workspace preferences and initialization state for Fawateeri.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "selectedPeriod": {
+          "type": "string",
+          "enum": ["MONTHLY", "WEEKLY"],
+          "description": "Active budget cycle period preference."
+        },
+        "seededDefaults": {
+          "type": "boolean",
+          "description": "Whether initial starter records have been initialized for this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "selectedPeriod", "seededDefaults", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "A recorded daily payment or invoice with amount, categories, optional receipt photo URI, and optional line items.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Summary title or comma-separated items purchased."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Total payment amount in Turkish Lira (TRY)."
+        },
+        "categories": {
+          "type": "array",
+          "description": "One or more expense category codes (GROCERIES, CLEANING, TRANSPORT, SERVICES, OTHER)."
+        },
+        "hasReceiptPhoto": {
+          "type": "boolean",
+          "description": "Whether a receipt photo is associated with this invoice."
+        },
+        "invoiceDateMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds representing the invoice date."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional free-form notes about the invoice."
+        },
+        "receiptPhotoUri": {
+          "type": "string",
+          "description": "Optional local photo picker URI for the attached receipt image."
+        },
+        "lineItems": {
+          "type": "array",
+          "description": "Optional itemized breakdown entries containing name, price, and category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "amount",
+        "categories",
+        "hasReceiptPhoto",
+        "invoiceDateMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IncomeRecord": {
+      "title": "IncomeRecord",
+      "description": "A monthly or weekly income cycle record used for remaining balance and income history trend chart.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Income amount in Turkish Lira (TRY)."
+        },
+        "periodType": {
+          "type": "string",
+          "enum": ["MONTHLY", "WEEKLY"],
+          "description": "Whether this income belongs to a monthly or weekly cycle."
+        },
+        "cycleLabel": {
+          "type": "string",
+          "description": "Short Arabic label for the chart x-axis (e.g., ديسمبر or الحالي)."
+        },
+        "cycleStartLabel": {
+          "type": "string",
+          "description": "Human-readable start date label for the cycle (e.g., ١ ديسمبر)."
+        },
+        "source": {
+          "type": "string",
+          "description": "Optional source description (e.g., راتب شهري)."
+        },
+        "recordedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds for chronological ordering of income history."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "amount",
+        "periodType",
+        "cycleLabel",
+        "cycleStartLabel",
+        "recordedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user workspace preferences and starter-data seed flag."
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "User-owned invoice records."
+    },
+    "/users/{userId}/incomes/{incomeId}": {
+      "schema": { "$ref": "#/entities/IncomeRecord" },
+      "description": "User-owned monthly and weekly income records."
+    }
+  }
+}

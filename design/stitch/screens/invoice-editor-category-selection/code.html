@@ -1,0 +1,292 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>فاتورة جديدة — اختيار التصنيف — فواتيري</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#E9E9E7',
+        'surface-elevated': '#F5F5F3',
+        'surface-pure': '#FFFFFF',
+        'surface-subtle': '#DEDEDA',
+        'on-surface': '#0D0D0D',
+        'on-surface-variant': '#616161',
+        'on-surface-muted': '#616161',
+        'muted': '#A0A09C',
+        'primary': '#FF4F1F',
+        'on-primary': '#272727',
+        'primary-deep': '#341810',
+        'primary-soft': '#DEDEDA',
+        'on-primary-soft': '#341810',
+        'charcoal': '#1C1C1C',
+        'nav-surface': '#0D0D0D',
+        'accent': '#FF4F1F',
+        'on-accent': '#272727',
+        'outline': '#616161',
+        'outline-variant': '#DEDEDA',
+        'cat-groceries': '#FF4F1F',
+        'cat-cleaning': '#1C1C1C',
+        'cat-transport': '#341810',
+        'cat-services': '#616161',
+        'cat-other': '#616161',
+        'error': '#FF4F1F',
+        'on-error': '#272727',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '14px',
+        'lg': '18px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Rubik"', 'sans-serif'],
+        'headline': ['"Rubik"', 'sans-serif'],
+        'title': ['"Rubik"', 'sans-serif'],
+        'body': ['"Rubik"', 'sans-serif'],
+        'label': ['"Rubik"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['17px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'tap': '120ms',
+        'expand': '220ms',
+      },
+      transitionDelay: {
+        'tap': '0ms',
+        'expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'tap': 'ease-out',
+        'expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col justify-between relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Android Status Bar Safe Area -->
+    <div class="w-full px-xl pt-sm pb-xs flex items-center justify-between text-on-surface-variant select-none">
+      <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">9:41</span>
+      <div class="flex items-center gap-xs" aria-hidden="true">
+        <span class="material-symbols-rounded text-body-sm">signal_cellular_alt</span>
+        <span class="material-symbols-rounded text-body-sm">wifi</span>
+        <span class="material-symbols-rounded text-body-sm">battery_full</span>
+      </div>
+    </div>
+
+    <!-- Main Continuous Canvas -->
+    <main class="flex-1 px-xl pt-md pb-3xl flex flex-col gap-2xl">
+
+      <!-- Header: Back button on physical right, compact circular currency selector on physical left -->
+      <header class="flex items-center justify-between gap-md">
+        <div class="flex items-center gap-md min-w-0">
+          <a href="../home/Home.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="رجوع" class="w-11 h-11 rounded-full bg-surface-pure text-on-surface inline-flex items-center justify-center shadow-[0_2px_8px_rgba(13,13,13,0.05)] transition-colors duration-tap ease-tap hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+            <span class="material-symbols-rounded text-headline-md" aria-hidden="true">arrow_forward</span>
+          </a>
+          <div class="flex flex-col gap-xs min-w-0">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">فاتورة جديدة</h1>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">أدخل التفاصيل يدوياً</p>
+          </div>
+        </div>
+
+        <button id="currency-toggle-btn" type="button" aria-expanded="false" aria-label="تغيير العملة" data-current-currency="₺" class="w-11 h-11 rounded-full bg-surface-pure text-on-surface font-headline text-title-md inline-flex items-center justify-center shadow-[0_2px_8px_rgba(13,13,13,0.06)] transition-all duration-tap ease-tap hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span>₺</span>
+        </button>
+      </header>
+
+      <!-- Products Section with Category Picker Open on 4th Row -->
+      <section class="flex flex-col gap-lg" aria-labelledby="products-heading">
+        <div class="flex items-baseline justify-between">
+          <h2 id="products-heading" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface">المنتجات</h2>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant tabular-nums">4 منتجات</span>
+        </div>
+
+        <div class="flex flex-col gap-lg">
+          <!-- Row 1 -->
+          <div class="flex flex-col gap-sm">
+            <div class="grid grid-cols-[1fr_104px] items-center gap-sm">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="خبز" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-body text-body-lg placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+              <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="المبلغ" value="₺30.00" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-headline text-body-lg tabular-nums text-left placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+            </div>
+            <div class="flex items-center">
+              <button data-component-id="chip-input" data-component-type="chip" data-component-variant="input" type="button" class="inline-flex items-center gap-sm px-md py-xs min-h-8 rounded-full bg-surface-elevated text-on-surface font-label text-label-sm transition-colors duration-tap ease-tap hover:bg-surface-subtle">
+                <span class="w-2 h-2 rounded-full bg-cat-groceries shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="label-sm">مواد غذائية</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 2 -->
+          <div class="flex flex-col gap-sm">
+            <div class="grid grid-cols-[1fr_104px] items-center gap-sm">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="صابون" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-body text-body-lg placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+              <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="المبلغ" value="₺45.00" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-headline text-body-lg tabular-nums text-left placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+            </div>
+            <div class="flex items-center">
+              <button data-component-id="chip-input" data-component-type="chip" data-component-variant="input" type="button" class="inline-flex items-center gap-sm px-md py-xs min-h-8 rounded-full bg-surface-elevated text-on-surface font-label text-label-sm transition-colors duration-tap ease-tap hover:bg-surface-subtle">
+                <span class="w-2 h-2 rounded-full bg-cat-cleaning shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="label-sm">منظفات</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 3 -->
+          <div class="flex flex-col gap-sm">
+            <div class="grid grid-cols-[1fr_104px] items-center gap-sm">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="قهوة" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-body text-body-lg placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+              <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="المبلغ" value="₺25.00" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-headline text-body-lg tabular-nums text-left placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+            </div>
+            <div class="flex items-center">
+              <button data-component-id="chip-input" data-component-type="chip" data-component-variant="input" type="button" class="inline-flex items-center gap-sm px-md py-xs min-h-8 rounded-full bg-surface-elevated text-on-surface font-label text-label-sm transition-colors duration-tap ease-tap hover:bg-surface-subtle">
+                <span class="w-2 h-2 rounded-full bg-cat-groceries shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="label-sm">مواد غذائية</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 4: Uncategorized with "+ تصنيف" active & small category menu open -->
+          <div class="flex flex-col gap-sm relative">
+            <div class="grid grid-cols-[1fr_104px] items-center gap-sm">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="تذكرة باص" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-body text-body-lg placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+              <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="المبلغ" class="w-full min-h-11 px-md py-sm rounded-md bg-surface-elevated border-0 text-on-surface font-headline text-body-lg tabular-nums text-left placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary/30">
+            </div>
+
+            <div class="flex flex-col items-start gap-xs">
+              <button id="category-trigger-4" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" aria-expanded="true" aria-controls="category-menu-4" class="inline-flex items-center gap-xs px-md py-xs min-h-8 rounded-full bg-primary-soft text-on-primary-soft font-label text-label-sm transition-colors duration-tap ease-tap">
+                <span data-design-text-token="label-sm">+ تصنيف</span>
+              </button>
+
+              <!-- Compact Category Selection Menu -->
+              <ul id="category-menu-4" data-component-id="list-interactive-2" data-component-type="list" data-component-variant="interactive" role="menu" aria-label="اختر التصنيف" class="w-52 rounded-md bg-surface-elevated p-xs shadow-lg z-30 flex flex-col gap-xs">
+                <li role="none">
+                  <button role="menuitem" type="button" class="w-full flex items-center gap-sm px-md py-sm rounded-sm hover:bg-surface-subtle text-right transition-colors duration-tap ease-tap">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cat-groceries shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">مواد غذائية</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button role="menuitem" type="button" class="w-full flex items-center gap-sm px-md py-sm rounded-sm hover:bg-surface-subtle text-right transition-colors duration-tap ease-tap">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cat-cleaning shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">منظفات</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button role="menuitem" type="button" class="w-full flex items-center gap-sm px-md py-sm rounded-sm bg-primary-soft/60 text-right transition-colors duration-tap ease-tap">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cat-transport shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">مواصلات</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button role="menuitem" type="button" class="w-full flex items-center gap-sm px-md py-sm rounded-sm hover:bg-surface-subtle text-right transition-colors duration-tap ease-tap">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cat-services shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">خدمات</span>
+                  </button>
+                </li>
+                <li role="none">
+                  <button role="menuitem" type="button" class="w-full flex items-center gap-sm px-md py-sm rounded-sm hover:bg-surface-subtle text-right transition-colors duration-tap ease-tap">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cat-other shrink-0" aria-hidden="true"></span>
+                    <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">أخرى</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Add Product Action -->
+        <div>
+          <button data-component-id="button-tertiary-with-icon" data-component-type="button" data-component-variant="tertiary" type="button" class="min-h-11 px-md py-sm rounded-full text-primary font-headline text-label-lg inline-flex items-center gap-xs transition-colors duration-tap ease-tap hover:bg-primary-soft/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-rounded text-headline-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg">إضافة منتج</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Optional Receipt Image Action -->
+      <div>
+        <button type="button" class="w-full flex items-center gap-md py-sm rounded-md text-right transition-colors duration-tap ease-tap hover:bg-surface-elevated/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-rounded text-headline-md text-primary shrink-0" aria-hidden="true">add_a_photo</span>
+          <span class="flex flex-col">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">إرفاق صورة الفاتورة</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">اختياري للتوثيق فقط</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- Total & Collapsed Analysis Toggle -->
+      <section class="flex flex-col gap-md" aria-labelledby="total-heading">
+        <div class="flex items-baseline justify-between gap-md">
+          <h2 id="total-heading" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface-variant">إجمالي الفاتورة</h2>
+          <span data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-primary tabular-nums">₺100.00</span>
+        </div>
+
+        <div class="flex items-center">
+          <button data-component-id="chip-with-icon" data-component-type="chip" data-component-variant="with-icon" type="button" aria-expanded="false" class="inline-flex items-center gap-xs px-md py-xs min-h-8 rounded-full bg-surface-subtle text-primary font-label text-label-md transition-colors duration-tap ease-tap hover:bg-primary-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span data-design-text-token="label-md">المزيد</span>
+            <span class="material-symbols-rounded text-title-lg" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Automatic Read-Only Purchase Date Metadata -->
+      <div class="flex items-center justify-between pt-xs">
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">تاريخ الشراء</span>
+        <span id="auto-purchase-date" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">٢٥ ديسمبر ٢٠٢٦</span>
+      </div>
+    </main>
+
+    <!-- Sticky Save CTA + Android Gesture Safe Area -->
+    <footer class="sticky bottom-0 z-20 bg-surface pt-md pb-sm px-xl">
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-14 px-2xl py-md rounded-full bg-primary text-on-primary font-headline text-label-lg inline-flex items-center justify-center gap-sm transition-colors duration-tap ease-tap hover:opacity-95 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface">
+        <span data-design-text-token="label-lg">حفظ الفاتورة</span>
+      </button>
+      <div class="pt-md pb-xs flex justify-center" aria-hidden="true">
+        <span class="w-28 h-1 rounded-full bg-on-surface/20"></span>
+      </div>
+    </footer>
+
+  </div>
+
+
+</body></html>

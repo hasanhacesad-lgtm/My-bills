@@ -1,0 +1,609 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>فاتورة جديدة — فواتيري</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#E9E9E7',
+        'surface-elevated': '#F5F5F3',
+        'surface-pure': '#FFFFFF',
+        'surface-subtle': '#DEDEDA',
+        'on-surface': '#0D0D0D',
+        'on-surface-variant': '#616161',
+        'on-surface-muted': '#616161',
+        'muted': '#A0A09C',
+        'primary': '#FF4F1F',
+        'on-primary': '#272727',
+        'primary-deep': '#341810',
+        'primary-soft': '#DEDEDA',
+        'on-primary-soft': '#341810',
+        'charcoal': '#1C1C1C',
+        'nav-surface': '#0D0D0D',
+        'accent': '#FF4F1F',
+        'on-accent': '#272727',
+        'outline': '#616161',
+        'outline-variant': '#DEDEDA',
+        'cat-groceries': '#FF4F1F',
+        'cat-cleaning': '#1C1C1C',
+        'cat-transport': '#341810',
+        'cat-services': '#616161',
+        'cat-other': '#616161',
+        'error': '#FF4F1F',
+        'on-error': '#272727',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '14px',
+        'lg': '18px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Rubik"', 'sans-serif'],
+        'headline': ['"Rubik"', 'sans-serif'],
+        'title': ['"Rubik"', 'sans-serif'],
+        'body': ['"Rubik"', 'sans-serif'],
+        'label': ['"Rubik"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['17px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'tap': '120ms',
+        'expand': '220ms',
+      },
+      transitionDelay: {
+        'tap': '0ms',
+        'expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'tap': 'ease-out',
+        'expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col justify-between relative overflow-x-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Android Status Bar Safe Area -->
+    <div class="w-full px-xl pt-sm pb-xs flex items-center justify-between text-on-surface-variant select-none">
+      <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">9:41</span>
+      <div class="flex items-center gap-xs" aria-hidden="true">
+        <span class="material-symbols-rounded text-body-sm">signal_cellular_alt</span>
+        <span class="material-symbols-rounded text-body-sm">wifi</span>
+        <span class="material-symbols-rounded text-body-sm">battery_full</span>
+      </div>
+    </div>
+
+    <!-- Main Continuous Canvas -->
+    <main class="flex-1 px-xl pt-md pb-3xl flex flex-col gap-2xl">
+
+      <!-- Header: Back button on physical right, compact circular currency selector on physical left -->
+      <header class="flex items-center justify-between gap-sm">
+        <div class="flex items-center gap-sm min-w-0">
+          <a href="../home/Home.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="رجوع" class="w-11 h-11 rounded-full bg-surface-pure text-on-surface inline-flex items-center justify-center shadow-[0_2px_8px_rgba(13,13,13,0.05)] transition-colors duration-tap ease-tap hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+            <span class="material-symbols-rounded text-headline-md" aria-hidden="true">arrow_forward</span>
+          </a>
+          <div class="flex flex-col gap-xs min-w-0">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface truncate">فاتورة جديدة</h1>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant truncate">أدخل التفاصيل يدوياً</p>
+          </div>
+        </div>
+
+        <!-- Compact Circular Currency Selector -->
+        <div id="currency-control" class="relative flex items-center gap-1.5 shrink-0">
+          <div id="currency-options" hidden class="flex items-center gap-1.5 z-30">
+            <!-- Populated dynamically with remaining alternatives -->
+          </div>
+          <div id="custom-currency-wrap" hidden class="absolute left-0 top-full mt-xs flex items-center gap-xs bg-surface-pure rounded-full px-md h-10 shadow-[0_4px_14px_rgba(13,13,13,0.12)] z-30">
+            <input id="custom-currency-input" type="text" aria-label="رمز أو اسم العملة المحلية" placeholder="العملة..." maxlength="10" class="w-20 bg-transparent border-0 p-0 text-on-surface font-body text-body-sm placeholder:text-on-surface-variant focus:ring-0">
+            <button id="custom-currency-confirm" type="button" aria-label="تأكيد العملة" class="w-7 h-7 rounded-full bg-nav-surface text-surface-pure inline-flex items-center justify-center shrink-0">
+              <span class="material-symbols-rounded text-body-md" aria-hidden="true">check</span>
+            </button>
+          </div>
+          <button id="currency-toggle-btn" type="button" aria-expanded="false" aria-label="تغيير العملة" data-current-currency="₺" class="w-10 h-10 rounded-full bg-surface-pure text-on-surface font-headline text-title-md inline-flex items-center justify-center shadow-[0_2px_8px_rgba(13,13,13,0.06)] transition-all duration-tap ease-tap hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span id="currency-toggle-symbol">₺</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Products Section (Single continuous canvas: no cards, input outlines, frames, or divider lines) -->
+      <section class="flex flex-col gap-lg" aria-labelledby="products-heading">
+        <div class="flex items-baseline justify-between">
+          <h2 id="products-heading" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface">المنتجات</h2>
+          <span id="product-count" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">3 منتجات</span>
+        </div>
+
+        <div id="product-rows" class="flex flex-col gap-xl">
+          <!-- Row 1 -->
+          <div class="flex flex-col gap-xs relative" data-product-row data-category="groceries">
+            <div class="flex items-baseline justify-between gap-md">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="خبز" class="flex-1 min-w-0 bg-transparent border-0 p-0 text-on-surface font-title text-title-md placeholder:text-on-surface-variant focus:ring-0">
+              <div class="flex items-baseline gap-xs shrink-0" dir="ltr">
+                <span data-currency-symbol data-design-text-token="label-md" class="font-label text-label-md text-charcoal">₺</span>
+                <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="0.00" value="30.00" data-amount-input class="w-20 bg-transparent border-0 p-0 text-on-surface font-headline text-headline-md tabular-nums text-left placeholder:text-on-surface-variant focus:ring-0">
+              </div>
+            </div>
+            <div class="flex items-center">
+              <button type="button" data-category-btn class="inline-flex items-center gap-xs py-xs text-on-surface-variant hover:text-on-surface transition-colors duration-tap ease-tap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                <span data-cat-icon class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">shopping_basket</span>
+                <span data-cat-label data-design-text-token="body-sm" class="font-body text-body-sm">مواد غذائية</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 2 -->
+          <div class="flex flex-col gap-xs relative" data-product-row data-category="cleaning">
+            <div class="flex items-baseline justify-between gap-md">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="صابون" class="flex-1 min-w-0 bg-transparent border-0 p-0 text-on-surface font-title text-title-md placeholder:text-on-surface-variant focus:ring-0">
+              <div class="flex items-baseline gap-xs shrink-0" dir="ltr">
+                <span data-currency-symbol data-design-text-token="label-md" class="font-label text-label-md text-charcoal">₺</span>
+                <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="0.00" value="45.00" data-amount-input class="w-20 bg-transparent border-0 p-0 text-on-surface font-headline text-headline-md tabular-nums text-left placeholder:text-on-surface-variant focus:ring-0">
+              </div>
+            </div>
+            <div class="flex items-center">
+              <button type="button" data-category-btn class="inline-flex items-center gap-xs py-xs text-on-surface-variant hover:text-on-surface transition-colors duration-tap ease-tap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                <span data-cat-icon class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">cleaning_services</span>
+                <span data-cat-label data-design-text-token="body-sm" class="font-body text-body-sm">منظفات</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Row 3 -->
+          <div class="flex flex-col gap-xs relative" data-product-row data-category="groceries">
+            <div class="flex items-baseline justify-between gap-md">
+              <input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="قهوة" class="flex-1 min-w-0 bg-transparent border-0 p-0 text-on-surface font-title text-title-md placeholder:text-on-surface-variant focus:ring-0">
+              <div class="flex items-baseline gap-xs shrink-0" dir="ltr">
+                <span data-currency-symbol data-design-text-token="label-md" class="font-label text-label-md text-charcoal">₺</span>
+                <input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="0.00" value="25.00" data-amount-input class="w-20 bg-transparent border-0 p-0 text-on-surface font-headline text-headline-md tabular-nums text-left placeholder:text-on-surface-variant focus:ring-0">
+              </div>
+            </div>
+            <div class="flex items-center">
+              <button type="button" data-category-btn class="inline-flex items-center gap-xs py-xs text-on-surface-variant hover:text-on-surface transition-colors duration-tap ease-tap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                <span data-cat-icon class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">shopping_basket</span>
+                <span data-cat-label data-design-text-token="body-sm" class="font-body text-body-sm">مواد غذائية</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Inline Category Picker Popover (reused by JS when tapping + تصنيف or an existing category) -->
+        <div id="category-picker" hidden role="listbox" aria-label="اختر التصنيف" class="rounded-xl bg-surface-pure p-sm shadow-[0_8px_24px_rgba(13,13,13,0.12)] flex flex-col gap-xs">
+          <button type="button" data-pick-cat="groceries" class="w-full flex items-center gap-sm px-md py-sm rounded-lg text-right text-on-surface hover:bg-surface-elevated transition-colors duration-tap ease-tap">
+            <span class="material-symbols-rounded text-body-lg text-charcoal" aria-hidden="true">shopping_basket</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">مواد غذائية</span>
+          </button>
+          <button type="button" data-pick-cat="cleaning" class="w-full flex items-center gap-sm px-md py-sm rounded-lg text-right text-on-surface hover:bg-surface-elevated transition-colors duration-tap ease-tap">
+            <span class="material-symbols-rounded text-body-lg text-charcoal" aria-hidden="true">cleaning_services</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">منظفات</span>
+          </button>
+          <button type="button" data-pick-cat="transport" class="w-full flex items-center gap-sm px-md py-sm rounded-lg text-right text-on-surface hover:bg-surface-elevated transition-colors duration-tap ease-tap">
+            <span class="material-symbols-rounded text-body-lg text-charcoal" aria-hidden="true">directions_bus</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">مواصلات</span>
+          </button>
+          <button type="button" data-pick-cat="healthcare" class="w-full flex items-center gap-sm px-md py-sm rounded-lg text-right text-on-surface hover:bg-surface-elevated transition-colors duration-tap ease-tap">
+            <span class="material-symbols-rounded text-body-lg text-charcoal" aria-hidden="true">medical_services</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">رعاية صحية</span>
+          </button>
+          <button type="button" data-pick-cat="services" class="w-full flex items-center gap-sm px-md py-sm rounded-lg text-right text-on-surface hover:bg-surface-elevated transition-colors duration-tap ease-tap">
+            <span class="material-symbols-rounded text-body-lg text-charcoal" aria-hidden="true">bolt</span>
+            <span data-design-text-token="body-md" class="font-body text-body-md">خدمات</span>
+          </button>
+        </div>
+
+        <!-- Add Product Action -->
+        <div>
+          <button id="add-product-btn" data-component-id="button-tertiary-with-icon" data-component-type="button" data-component-variant="tertiary" type="button" class="min-h-11 py-sm rounded-full text-on-surface font-headline text-label-lg inline-flex items-center gap-xs transition-opacity duration-tap ease-tap hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-rounded text-headline-md text-primary" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg">إضافة منتج</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Optional Receipt Image Action (lightweight, documentation only) -->
+      <div>
+        <button type="button" class="w-full flex items-center gap-md py-sm text-right transition-opacity duration-tap ease-tap hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md">
+          <span class="material-symbols-rounded text-headline-md text-charcoal shrink-0" aria-hidden="true">add_a_photo</span>
+          <span class="flex flex-col">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">إرفاق صورة الفاتورة</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">اختياري للتوثيق فقط</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- Total & Collapsed Inline Analysis -->
+      <section class="flex flex-col gap-md" aria-labelledby="total-heading">
+        <div class="flex items-baseline justify-between gap-md">
+          <h2 id="total-heading" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface-variant">إجمالي الفاتورة</h2>
+          <div class="flex items-baseline gap-xs shrink-0" dir="ltr">
+            <span id="total-currency" data-design-text-token="label-md" class="font-label text-label-md text-charcoal">₺</span>
+            <span id="invoice-total" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-on-surface tabular-nums">100.00</span>
+          </div>
+        </div>
+
+        <div class="flex items-center">
+          <button id="toggle-analysis-btn" data-component-id="chip-with-icon" data-component-type="chip" data-component-variant="with-icon" type="button" aria-expanded="false" aria-controls="inline-analysis" class="inline-flex items-center gap-xs px-md py-xs min-h-8 rounded-full bg-surface-subtle text-on-surface font-label text-label-md transition-colors duration-tap ease-tap hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span data-design-text-token="label-md">المزيد</span>
+            <span class="material-symbols-rounded text-title-lg text-charcoal" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+
+        <div id="inline-analysis" hidden class="flex flex-col gap-md pt-xs">
+          <h3 data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">تحليل الأصناف</h3>
+          <div id="analysis-bar" class="w-full h-2 rounded-full overflow-hidden flex gap-xs" aria-hidden="true">
+            <div class="h-full bg-cat-groceries rounded-full" style="width: 55%;"></div>
+            <div class="h-full bg-cat-cleaning rounded-full" style="width: 45%;"></div>
+          </div>
+          <ul id="analysis-list" data-component-id="list-single" data-component-type="list" data-component-variant="single-line" class="flex flex-col gap-md">
+            <li class="grid grid-cols-[1fr_auto_1fr] items-center gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="w-2 h-2 rounded-full bg-cat-groceries shrink-0" aria-hidden="true"></span>
+                <span class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">shopping_basket</span>
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">مواد غذائية</span>
+              </div>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-primary-deep tabular-nums">55%</span>
+              <div class="flex items-baseline justify-end gap-xs" dir="ltr">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-charcoal">₺</span>
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface tabular-nums">55.00</span>
+              </div>
+            </li>
+            <li class="grid grid-cols-[1fr_auto_1fr] items-center gap-sm">
+              <div class="flex items-center gap-sm">
+                <span class="w-2 h-2 rounded-full bg-cat-cleaning shrink-0" aria-hidden="true"></span>
+                <span class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">cleaning_services</span>
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">منظفات</span>
+              </div>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-charcoal tabular-nums">45%</span>
+              <div class="flex items-baseline justify-end gap-xs" dir="ltr">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-charcoal">₺</span>
+                <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface tabular-nums">45.00</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Automatic Read-Only Purchase Date Metadata -->
+      <div class="flex items-center justify-between pt-xs">
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">تاريخ الشراء</span>
+        <span id="auto-purchase-date" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">٢٥ ديسمبر ٢٠٢٦</span>
+      </div>
+    </main>
+
+    <!-- Sticky Save CTA + Android Gesture Safe Area -->
+    <footer class="sticky bottom-0 z-20 bg-surface pt-md pb-sm px-xl">
+      <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full min-h-14 px-2xl py-md rounded-full bg-nav-surface text-surface-pure font-headline text-label-lg inline-flex items-center justify-center gap-sm shadow-[0_8px_20px_rgba(13,13,13,0.16)] transition-opacity duration-tap ease-tap hover:opacity-90 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface">
+        <span data-design-text-token="label-lg">حفظ الفاتورة</span>
+      </button>
+      <div class="pt-md pb-xs flex justify-center" aria-hidden="true">
+        <span class="w-28 h-1 rounded-full bg-on-surface/20"></span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      const CATS = {
+        groceries: { label: 'مواد غذائية', icon: 'shopping_basket', bar: 'bg-cat-groceries', text: 'text-primary-deep' },
+        cleaning: { label: 'منظفات', icon: 'cleaning_services', bar: 'bg-cat-cleaning', text: 'text-charcoal' },
+        transport: { label: 'مواصلات', icon: 'directions_bus', bar: 'bg-cat-transport', text: 'text-primary-deep' },
+        healthcare: { label: 'رعاية صحية', icon: 'medical_services', bar: 'bg-cat-services', text: 'text-charcoal' },
+        services: { label: 'خدمات', icon: 'bolt', bar: 'bg-cat-services', text: 'text-charcoal' }
+      };
+
+      const rowsContainer = document.getElementById('product-rows');
+      const addProductBtn = document.getElementById('add-product-btn');
+      const productCountEl = document.getElementById('product-count');
+      const totalEl = document.getElementById('invoice-total');
+      const totalCurrencyEl = document.getElementById('total-currency');
+      const currencyControl = document.getElementById('currency-control');
+      const currencyToggleBtn = document.getElementById('currency-toggle-btn');
+      const currencyToggleSymbol = document.getElementById('currency-toggle-symbol');
+      const currencyOptionsEl = document.getElementById('currency-options');
+      const customCurrencyWrap = document.getElementById('custom-currency-wrap');
+      const customCurrencyInput = document.getElementById('custom-currency-input');
+      const customCurrencyConfirm = document.getElementById('custom-currency-confirm');
+      const autoDateEl = document.getElementById('auto-purchase-date');
+      const picker = document.getElementById('category-picker');
+      const toggleBtn = document.getElementById('toggle-analysis-btn');
+      const analysisPanel = document.getElementById('inline-analysis');
+      const analysisBar = document.getElementById('analysis-bar');
+      const analysisList = document.getElementById('analysis-list');
+
+      let activeRowForPicker = null;
+      let currentCurrency = (currencyToggleBtn && currencyToggleBtn.getAttribute('data-current-currency')) || '₺';
+      const PRESET_CURRENCIES = [
+        { symbol: '₺', label: 'ليرة تركية' },
+        { symbol: '$', label: 'دولار أمريكي' },
+        { symbol: '€', label: 'يورو' }
+      ];
+
+      (function initAutoDate() {
+        if (!autoDateEl) return;
+        const params = new URLSearchParams(window.location.search);
+        const preservedDate = params.get('date') || autoDateEl.getAttribute('data-saved-date');
+        if (preservedDate) {
+          autoDateEl.textContent = preservedDate;
+        } else {
+          try {
+            const formatted = new Intl.DateTimeFormat('ar-EG', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric'
+            }).format(new Date());
+            autoDateEl.textContent = formatted;
+            autoDateEl.setAttribute('data-saved-date', formatted);
+          } catch (e) {
+            autoDateEl.setAttribute('data-saved-date', autoDateEl.textContent);
+          }
+        }
+      })();
+
+      function getCurrency() {
+        return currentCurrency || '₺';
+      }
+
+      function renderCurrencyOptions() {
+        if (!currencyOptionsEl) return;
+        const alternatives = PRESET_CURRENCIES.filter(function (c) { return c.symbol !== currentCurrency; });
+        const buttons = alternatives.slice(0, 3).map(function (c) {
+          return '<button type="button" data-currency-option="' + c.symbol + '" aria-label="' + c.label + '" class="w-9 h-9 rounded-full bg-surface-pure text-on-surface font-headline text-body-md inline-flex items-center justify-center shadow-[0_4px_12px_rgba(13,13,13,0.12)] transition-transform duration-tap ease-tap hover:scale-105 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">' + c.symbol + '</button>';
+        });
+        if (alternatives.length < 3) {
+          buttons.push('<button type="button" data-currency-option="__custom__" aria-label="عملة محلية أخرى" class="w-9 h-9 rounded-full bg-surface-pure text-charcoal inline-flex items-center justify-center shadow-[0_4px_12px_rgba(13,13,13,0.12)] transition-transform duration-tap ease-tap hover:scale-105 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><span class="material-symbols-rounded text-title-md" aria-hidden="true">edit</span></button>');
+        }
+        currencyOptionsEl.innerHTML = buttons.join('');
+        currencyOptionsEl.querySelectorAll('[data-currency-option]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            const val = btn.getAttribute('data-currency-option');
+            if (val === '__custom__') {
+              currencyOptionsEl.hidden = true;
+              if (customCurrencyWrap) customCurrencyWrap.hidden = false;
+              if (customCurrencyInput) {
+                customCurrencyInput.value = PRESET_CURRENCIES.some(function (p) { return p.symbol === currentCurrency; }) ? '' : currentCurrency;
+                customCurrencyInput.focus();
+              }
+              return;
+            }
+            setCurrency(val);
+            closeCurrencyMenu();
+          });
+        });
+      }
+
+      function setCurrency(symbol) {
+        const clean = (symbol || '').trim();
+        if (!clean) return;
+        currentCurrency = clean;
+        if (currencyToggleBtn) currencyToggleBtn.setAttribute('data-current-currency', clean);
+        if (currencyToggleSymbol) {
+          currencyToggleSymbol.textContent = clean;
+          currencyToggleSymbol.className = clean.length > 2 ? 'text-label-sm leading-none px-xs truncate max-w-[38px]' : '';
+        }
+        recalc();
+      }
+
+      function closeCurrencyMenu() {
+        if (currencyOptionsEl) currencyOptionsEl.hidden = true;
+        if (customCurrencyWrap) customCurrencyWrap.hidden = true;
+        if (currencyToggleBtn) currencyToggleBtn.setAttribute('aria-expanded', 'false');
+      }
+
+      function recalc() {
+        const rows = Array.from(rowsContainer.querySelectorAll('[data-product-row]'));
+        const count = rows.length;
+        if (productCountEl) {
+          productCountEl.textContent = count === 1 ? 'منتج واحد' : count === 2 ? 'منتجان' : count + ' منتجات';
+        }
+        let sum = 0;
+        const byCat = {};
+        rows.forEach(function (row) {
+          const inp = row.querySelector('[data-amount-input]');
+          const val = parseFloat((inp ? inp.value : '0').replace(/[^0-9.]/g, '')) || 0;
+          sum += val;
+          const catKey = row.getAttribute('data-category');
+          if (catKey && val > 0) {
+            byCat[catKey] = (byCat[catKey] || 0) + val;
+          }
+        });
+        const cur = getCurrency();
+        if (totalCurrencyEl) totalCurrencyEl.textContent = cur;
+        if (totalEl) totalEl.textContent = sum.toFixed(2);
+        document.querySelectorAll('[data-currency-symbol]').forEach(function (el) {
+          el.textContent = cur;
+        });
+
+        if (analysisBar && analysisList && sum > 0) {
+          const entries = Object.keys(byCat).map(function (k) {
+            return { key: k, amount: byCat[k], pct: Math.round((byCat[k] / sum) * 100) };
+          });
+          analysisBar.innerHTML = entries.map(function (e) {
+            const c = CATS[e.key] || CATS.services;
+            return '<div class="h-full ' + c.bar + ' rounded-full" style="width:' + e.pct + '%;"></div>';
+          }).join('');
+          analysisList.innerHTML = entries.map(function (e) {
+            const c = CATS[e.key] || CATS.services;
+            return '<li class="grid grid-cols-[1fr_auto_1fr] items-center gap-sm">' +
+              '<div class="flex items-center gap-sm">' +
+                '<span class="w-2 h-2 rounded-full ' + c.bar + ' shrink-0" aria-hidden="true"></span>' +
+                '<span class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">' + c.icon + '</span>' +
+                '<span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">' + c.label + '</span>' +
+              '</div>' +
+              '<span data-design-text-token="label-md" class="font-label text-label-md ' + c.text + ' tabular-nums">' + e.pct + '%</span>' +
+              '<div class="flex items-baseline justify-end gap-xs" dir="ltr">' +
+                '<span data-design-text-token="label-md" class="font-label text-label-md text-charcoal">' + cur + '</span>' +
+                '<span data-design-text-token="body-md" class="font-body text-body-md text-on-surface tabular-nums">' + e.amount.toFixed(2) + '</span>' +
+              '</div>' +
+            '</li>';
+          }).join('');
+        }
+      }
+
+      function bindRow(row) {
+        const amtInput = row.querySelector('[data-amount-input]');
+        if (amtInput) {
+          amtInput.addEventListener('input', recalc);
+        }
+        const catBtn = row.querySelector('[data-category-btn]');
+        if (catBtn && picker) {
+          catBtn.addEventListener('click', function () {
+            if (activeRowForPicker === row && !picker.hidden) {
+              picker.hidden = true;
+              activeRowForPicker = null;
+              return;
+            }
+            activeRowForPicker = row;
+            row.insertAdjacentElement('afterend', picker);
+            picker.hidden = false;
+          });
+        }
+      }
+
+      rowsContainer.querySelectorAll('[data-product-row]').forEach(bindRow);
+
+      if (picker) {
+        picker.querySelectorAll('[data-pick-cat]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            if (!activeRowForPicker) return;
+            const key = btn.getAttribute('data-pick-cat');
+            const c = CATS[key];
+            if (!c) return;
+            activeRowForPicker.setAttribute('data-category', key);
+            const catBtn = activeRowForPicker.querySelector('[data-category-btn]');
+            if (catBtn) {
+              catBtn.innerHTML =
+                '<span data-cat-icon class="material-symbols-rounded text-body-md text-charcoal" aria-hidden="true">' + c.icon + '</span>' +
+                '<span data-cat-label data-design-text-token="body-sm" class="font-body text-body-sm">' + c.label + '</span>';
+            }
+            picker.hidden = true;
+            activeRowForPicker = null;
+            recalc();
+          });
+        });
+      }
+
+      if (addProductBtn) {
+        addProductBtn.addEventListener('click', function () {
+          const cur = getCurrency();
+          const newRow = document.createElement('div');
+          newRow.className = 'flex flex-col gap-xs relative';
+          newRow.setAttribute('data-product-row', '');
+          newRow.innerHTML =
+            '<div class="flex items-baseline justify-between gap-md">' +
+              '<input type="text" aria-label="اسم المنتج" placeholder="اسم المنتج" value="" class="flex-1 min-w-0 bg-transparent border-0 p-0 text-on-surface font-title text-title-md placeholder:text-on-surface-variant focus:ring-0">' +
+              '<div class="flex items-baseline gap-xs shrink-0" dir="ltr">' +
+                '<span data-currency-symbol data-design-text-token="label-md" class="font-label text-label-md text-charcoal">' + cur + '</span>' +
+                '<input type="text" inputmode="decimal" aria-label="المبلغ" placeholder="0.00" value="" data-amount-input class="w-20 bg-transparent border-0 p-0 text-on-surface font-headline text-headline-md tabular-nums text-left placeholder:text-on-surface-variant focus:ring-0">' +
+              '</div>' +
+            '</div>' +
+            '<div class="flex items-center">' +
+              '<button type="button" data-category-btn class="inline-flex items-center gap-xs py-xs text-primary-deep hover:text-on-surface transition-colors duration-tap ease-tap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">' +
+                '<span data-cat-label data-design-text-token="body-sm" class="font-body text-body-sm">+ تصنيف</span>' +
+              '</button>' +
+            '</div>';
+          rowsContainer.appendChild(newRow);
+          bindRow(newRow);
+          recalc();
+          const nameInput = newRow.querySelector('input[type="text"]');
+          if (nameInput) nameInput.focus();
+        });
+      }
+
+      if (currencyToggleBtn) {
+        renderCurrencyOptions();
+        currencyToggleBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          const isOpen = (currencyOptionsEl && !currencyOptionsEl.hidden) || (customCurrencyWrap && !customCurrencyWrap.hidden);
+          if (isOpen) {
+            closeCurrencyMenu();
+          } else {
+            renderCurrencyOptions();
+            if (currencyOptionsEl) currencyOptionsEl.hidden = false;
+            currencyToggleBtn.setAttribute('aria-expanded', 'true');
+          }
+        });
+      }
+      if (customCurrencyConfirm && customCurrencyInput) {
+        customCurrencyConfirm.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (customCurrencyInput.value.trim()) setCurrency(customCurrencyInput.value);
+          closeCurrencyMenu();
+        });
+      }
+      if (customCurrencyInput) {
+        customCurrencyInput.addEventListener('click', function (e) { e.stopPropagation(); });
+        customCurrencyInput.addEventListener('input', function () {
+          if (customCurrencyInput.value.trim()) setCurrency(customCurrencyInput.value);
+        });
+        customCurrencyInput.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (customCurrencyInput.value.trim()) setCurrency(customCurrencyInput.value);
+            closeCurrencyMenu();
+          } else if (e.key === 'Escape') {
+            closeCurrencyMenu();
+          }
+        });
+      }
+      document.addEventListener('click', function (e) {
+        if (currencyControl && !currencyControl.contains(e.target)) {
+          closeCurrencyMenu();
+        }
+      });
+
+      if (toggleBtn && analysisPanel) {
+        toggleBtn.addEventListener('click', function () {
+          const expanded = toggleBtn.getAttribute('aria-expanded') === 'true';
+          toggleBtn.setAttribute('aria-expanded', String(!expanded));
+          analysisPanel.hidden = expanded;
+          toggleBtn.querySelector('span[data-design-text-token]').textContent = expanded ? 'المزيد' : 'إخفاء';
+          toggleBtn.querySelector('.material-symbols-rounded').textContent = expanded ? 'expand_more' : 'expand_less';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

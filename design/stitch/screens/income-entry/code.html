@@ -1,0 +1,271 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>إضافة دخل جديد — فواتيري</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'surface': '#E9E9E7',
+        'surface-elevated': '#F5F5F3',
+        'surface-pure': '#FFFFFF',
+        'surface-subtle': '#DEDEDA',
+        'on-surface': '#0D0D0D',
+        'on-surface-variant': '#616161',
+        'on-surface-muted': '#616161',
+        'muted': '#A0A09C',
+        'primary': '#FF4F1F',
+        'on-primary': '#272727',
+        'primary-deep': '#341810',
+        'primary-soft': '#DEDEDA',
+        'on-primary-soft': '#341810',
+        'charcoal': '#1C1C1C',
+        'nav-surface': '#0D0D0D',
+        'accent': '#FF4F1F',
+        'on-accent': '#272727',
+        'outline': '#616161',
+        'outline-variant': '#DEDEDA',
+        'cat-groceries': '#FF4F1F',
+        'cat-cleaning': '#1C1C1C',
+        'cat-transport': '#341810',
+        'cat-services': '#616161',
+        'cat-other': '#616161',
+        'error': '#FF4F1F',
+        'on-error': '#272727',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '14px',
+        'lg': '18px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Rubik"', 'sans-serif'],
+        'headline': ['"Rubik"', 'sans-serif'],
+        'title': ['"Rubik"', 'sans-serif'],
+        'body': ['"Rubik"', 'sans-serif'],
+        'label': ['"Rubik"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-lg': ['17px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'tap': '120ms',
+        'expand': '220ms',
+      },
+      transitionDelay: {
+        'tap': '0ms',
+        'expand': '0ms',
+      },
+      transitionTimingFunction: {
+        'tap': 'ease-out',
+        'expand': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block; width: 1em; height: 1em; line-height: 1 !important;
+      box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto bg-surface flex flex-col justify-between relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Top Android Status Bar Safe Area -->
+    <div class="w-full px-xl pt-sm pb-xs flex items-center justify-between text-on-surface-variant select-none">
+      <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">9:41</span>
+      <div class="flex items-center gap-xs" aria-hidden="true">
+        <span class="material-symbols-rounded text-body-sm">signal_cellular_alt</span>
+        <span class="material-symbols-rounded text-body-sm">wifi</span>
+        <span class="material-symbols-rounded text-body-sm">battery_full</span>
+      </div>
+    </div>
+
+    <!-- Main Scrollable Content -->
+    <main class="flex-1 px-xl pt-md pb-3xl flex flex-col gap-xl">
+
+      <!-- Header -->
+      <header class="flex items-start justify-between gap-md">
+        <div class="flex flex-col gap-xs">
+          <h1 data-design-text-token="display-lg-mobile" class="font-headline text-display-lg-mobile text-on-surface">الفواتير</h1>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">سجّل مدفوعاتك اليومية.</p>
+        </div>
+        <a href="../home/Home.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="العودة إلى الفواتير" class="w-11 h-11 rounded-full bg-surface-pure text-on-surface inline-flex items-center justify-center shadow-[0_2px_8px_rgba(13,13,13,0.05)] transition-colors duration-tap ease-tap hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0">
+          <span class="material-symbols-rounded text-headline-md" aria-hidden="true">close</span>
+        </a>
+      </header>
+
+      <!-- Empty State Balance Card (First Income Entry) -->
+      <section aria-label="حالة الدورة الفارغة" class="rounded-xl bg-nav-surface text-surface-pure p-xl shadow-[0_12px_28px_rgba(13,13,13,0.16)] flex flex-col gap-lg">
+        <div class="flex items-start justify-between gap-md">
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">الرصيد المتبقي</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">لم تبدأ دورة نشطة بعد</span>
+          </div>
+          <span data-design-text-token="label-sm" class="px-md py-xs rounded-full bg-charcoal font-label text-label-sm text-muted">دورة جديدة</span>
+        </div>
+
+        <div class="flex items-center gap-xs" dir="ltr">
+          <span data-design-text-token="label-lg" class="font-headline text-label-lg text-muted">₺</span>
+          <span id="preview-balance" data-design-text-token="display-lg" class="font-display text-display-lg text-surface-pure tabular-nums">0</span>
+        </div>
+
+        <div class="grid grid-cols-3 gap-sm pt-xs">
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">اليوم</span>
+            <div class="flex items-baseline gap-xs" dir="ltr">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">₺</span>
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-surface-pure tabular-nums">0</span>
+            </div>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">هذا الأسبوع</span>
+            <div class="flex items-baseline gap-xs" dir="ltr">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">₺</span>
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-surface-pure tabular-nums">0</span>
+            </div>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">هذا الشهر</span>
+            <div class="flex items-baseline gap-xs" dir="ltr">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-muted">₺</span>
+              <span data-design-text-token="label-lg" class="font-headline text-label-lg text-surface-pure tabular-nums">0</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- New Income Entry Form Card -->
+      <section aria-labelledby="income-entry-title" class="rounded-xl bg-surface-elevated p-xl shadow-[0_2px_10px_rgba(13,13,13,0.04)] flex flex-col gap-lg">
+        <div class="flex flex-col gap-xs">
+          <h2 id="income-entry-title" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface">إضافة دخل جديد</h2>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">تأكيد الدخل يبدأ دورة جديدة مع الاحتفاظ بجميع الفواتير والدورات السابقة.</p>
+        </div>
+
+        <!-- Income Amount Input -->
+        <label class="flex flex-col gap-sm">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">مبلغ الدخل</span>
+          <div class="flex items-baseline justify-between bg-surface-pure rounded-xl px-lg py-md gap-sm">
+            <input id="income-amount-input" type="text" inputmode="decimal" aria-label="مبلغ الدخل" placeholder="10,000" value autofocus class="w-full bg-transparent border-0 p-0 text-on-surface font-display text-display-lg-mobile tabular-nums placeholder:text-muted focus:ring-0">
+            <span data-design-text-token="label-lg" class="font-headline text-label-lg text-charcoal shrink-0">₺</span>
+          </div>
+        </label>
+
+        <!-- Cycle Period Selector -->
+        <div class="flex flex-col gap-sm">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">نوع الدورة</span>
+          <div role="group" aria-label="نوع الدورة" class="grid grid-cols-2 gap-sm bg-surface-subtle rounded-full p-xs">
+            <button type="button" data-entry-period="weekly" aria-pressed="false" class="py-sm rounded-full font-label text-label-md text-on-surface-variant transition-colors duration-tap ease-tap hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span data-design-text-token="label-md">أسبوعي</span>
+            </button>
+            <button type="button" data-entry-period="monthly" aria-pressed="true" class="py-sm rounded-full font-label text-label-md bg-nav-surface text-surface-pure transition-colors duration-tap ease-tap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span data-design-text-token="label-md">شهري</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Cycle Start Date -->
+        <div class="flex items-center justify-between py-xs">
+          <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">تاريخ بداية الدورة</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface tabular-nums">٢٥ ديسمبر ٢٠٢٦</span>
+        </div>
+
+        <!-- Confirm Action -->
+        <div class="pt-xs">
+          <a href="../home/Home.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full min-h-12 px-xl py-md rounded-full bg-nav-surface text-surface-pure font-headline text-label-lg inline-flex items-center justify-center gap-sm shadow-[0_6px_16px_rgba(13,13,13,0.16)] transition-opacity duration-tap ease-tap hover:opacity-90 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-rounded text-title-lg text-primary" aria-hidden="true">check_circle</span>
+            <span data-design-text-token="label-lg">تأكيد وبدء الدورة</span>
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Capsule Bottom Navigation -->
+    <footer class="sticky bottom-0 z-20 px-xl pt-sm pb-xs flex flex-col items-center gap-md pointer-events-none">
+      <nav aria-label="التنقل الرئيسي" class="pointer-events-auto bg-nav-surface rounded-full px-xl py-sm shadow-[0_12px_28px_rgba(13,13,13,0.22)]">
+        <ul data-component-id="list-interactive" data-component-type="list" data-component-variant="interactive" class="flex items-center gap-2xl">
+          <li>
+            <a href="../home/Home.html" aria-current="page" aria-label="الفواتير" class="w-11 h-11 rounded-full flex flex-col items-center justify-center gap-xs text-surface-pure focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span class="material-symbols-rounded text-headline-md" aria-hidden="true">receipt_long</span>
+              <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+            </a>
+          </li>
+          <li>
+            <a href="../invoice-editor-collapsed/InvoiceEditorCollapsed.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="إضافة فاتورة" class="w-12 h-12 rounded-full bg-primary text-surface-pure inline-flex items-center justify-center shadow-[0_4px_14px_rgba(255,79,31,0.35)] transition-transform duration-tap ease-tap active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-surface-pure">
+              <span class="material-symbols-rounded text-headline-lg" aria-hidden="true">add</span>
+            </a>
+          </li>
+          <li>
+            <a href="#analytics" aria-label="التحليلات" class="w-11 h-11 rounded-full flex flex-col items-center justify-center text-muted transition-colors duration-tap ease-tap hover:text-surface-pure focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span class="material-symbols-rounded text-headline-md" aria-hidden="true">bar_chart</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+      <div class="pb-xs flex justify-center" aria-hidden="true">
+        <span class="w-28 h-1 rounded-full bg-on-surface/20"></span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      const input = document.getElementById('income-amount-input');
+      const preview = document.getElementById('preview-balance');
+      if (input && preview) {
+        input.addEventListener('input', function () {
+          const num = parseFloat(input.value.replace(/[^0-9.]/g, ''));
+          preview.textContent = isNaN(num) ? '0' : num.toLocaleString('en-US');
+        });
+      }
+      document.querySelectorAll('[data-entry-period]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('[data-entry-period]').forEach(function (b) {
+            const active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.className = active
+              ? 'py-sm rounded-full font-label text-label-md bg-nav-surface text-surface-pure transition-colors duration-tap ease-tap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
+              : 'py-sm rounded-full font-label text-label-md text-on-surface-variant transition-colors duration-tap ease-tap hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+          });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

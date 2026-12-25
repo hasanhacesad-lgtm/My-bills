@@ -1,8 +1,10 @@
-# Fawateeri / فواتيري — approved Stitch reference v1.0
+# Fawateeri / فواتيري — original approved Stitch design v1.0
 
 **Source:** Google Stitch project Arabic Daily Expense Tracker, owner-supplied complete export `stitch_arabic_daily_expense_tracker (1).zip`, exported 2026-12-25. Original ZIP SHA-256: `198e18afccd5ebb5395bbaf7c18541f4b8e79c9e2d661e4e3d63737d04b57972`. Export integrity verified; 9 unique HTML artboards, 9 design previews, one design-system Markdown file, 2 separately identified inspiration images. Original export files are preserved byte-for-byte under named directories; this reference is not an executable web app.
 
 ## Binding implementation use
+
+**MANDATORY:** This Stitch snapshot is the **original, owner-approved design of Fawateeri**, not an example, inspiration, optional reference, or permission to redesign. The native implementation must conform to the original design and the [binding Design Contract v1.0](../../DESIGN_CONTRACT.md). Only an explicit subsequent owner-approved design change may override the affected element. Read the root contract before beginning or revising any UI work.
 
 Read this README, the applicable artboard's `code.html` and `screen.png`, and `design_system.md` before any corresponding native UI change. Use this snapshot instead of the incomplete historical `design/___________Home.html`. Implement in native Kotlin / Jetpack Compose, NOT HTML/WebView. Match hierarchy, typography, icon geometry, color, spacing, shapes, control placement, and app states. Derive dp/sp from the reference and actual device density, not its fixed screenshot pixel dimensions. Preserve system navigation, IME, RTL and scrolling. Some exported images are scroll-height screenshots or cropped viewport states; use HTML geometry and real device safe areas rather than stretching the images. Use real application state/Firestore data; no sample/demo numbers or simulated actions in production. Never treat reference scripts, old prompts, prototypes, or their sample data as authoritative application logic. No hotlinking prototype images or font CDNs at runtime. No source, dependencies, permissions, signing, database, or release changes are authorized by this document alone: use the current explicitly approved execution contract.
 

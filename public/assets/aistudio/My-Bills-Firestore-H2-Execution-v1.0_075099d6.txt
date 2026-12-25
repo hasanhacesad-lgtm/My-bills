@@ -1,0 +1,105 @@
+MY-BILLS / FAWATEERI — FIRESTORE PER-ROW VALIDATION HOTFIX H2
+Execution contract v1.0 | Issued 2026-12-25, 18:45 TRT (UTC+03)
+Repository: hasanhacesad-lgtm/My-bills | main
+Pinned baseline: 887cde8e149108b77ff2695a5d40826b01002b58
+App: com.aistudio.fawateeri.kzmpxr | 1.0 / versionCode 1
+Design authority: DESIGN_CONTRACT.md v1.0 and design/stitch/ (unchanged)
+
+1. PURPOSE AND STRICT SCOPE
+Fix the defect discovered in the read-only review of the completed original-design implementation.
+At the pinned baseline, firestore.rules lines 52–64 define isValidLineItemEntry(item), but line 106 inside isValidInvoice(data) checks ONLY data.lineItems[0]. A malformed entry at any later index can bypass server-side per-row field validation. This is a data-integrity issue in the security rules, not a UI or Kotlin defect. Do not repeat the original-design work.
+
+Only these existing files may change:
+- firestore.rules: isValidLineItemEntry at lines 52–64 as strictly necessary to preserve the existing predicate within Rules evaluator limits, a dedicated bounded list-validation helper placed next to it, and the lineItems predicate inside isValidInvoice at line 106. Do not alter other validation/authorization branches.
+- firestore.test.js: retain all five existing tests and add focused regression coverage and local-emulator safeguards if needed.
+
+No other project source, resource, design, APK, Gradle, package-lock, dependency, configuration or data-model changes. No file additions/deletions in the project. No UI tweaks, no arithmetic refactor, no version bump. Do not modify firebase.json, firebase-blueprint.json, codemagic.yaml, DESIGN_CONTRACT.md, Google authentication, Kotlin code, native Rubik fonts/icons, or design/stitch. Do not touch Liquid Notes or any other repository. No git init, checkout/reset, commit, push, deploy_firebase, firebase deploy, live service reads/writes, credentials, authentication tokens, real account data, or Codemagic runs. Use only isolated synthetic local emulator data. Do not build a new APK for a rules-only change.
+
+2. PREFLIGHT — STOP ON MISMATCH
+Check the repository/root and pinned commit if .git is present, otherwise record NO_GIT_DIR. If already modified or any ledger hash differs, stop and report exact mismatch; do not reset or silently update hashes. Verify all 43 raw-byte SHA-256 entries in Appendix A before editing using sha256sum -c - (2 EDIT + 41 PROTECT). Also run (cd design/stitch && sha256sum -c SHA256SUMS), expect 55/55. Record reproducible full workspace file inventory with raw hashes, excluding only build/cache/VCS artifacts and separately identifying any automatic AI Studio attachment in public/assets/aistudio/; do not read or inventory secrets. Keep audit files outside the repository. Preserve ALL untouched files. Read existing rules, tests, InvoiceDraft.kt, Models.kt, FawateeriRepository.kt and firebase.json from the pinned workspace only to confirm existing payload shape and limits.
+
+3. REQUIRED IMPLEMENTATION
+Use one authoritative, bounded list predicate shared by both invoice create and update through existing isValidInvoice. For lineItems missing, null or an empty list, keep the existing wire compatibility; for a present non-null list enforce at most 30 elements, and validate every present index 0..29 with the same existing field constraints:
+- map; name required string 1..80; price required number >0 and <=100000000; category required, one of GROCERIES / CLEANING / TRANSPORT / SERVICES / CLOTHING_SHOES / OTHER.
+- optional quantity: when present must be an integer 1..999999 (not null); optional unitPrice: when present, null is permitted by current contract; otherwise number >0 and <=100000000.
+Preserve accepted existing payload shapes, including omission of optional fields. Never silently filter a row, change currency or category semantics, invent a new schema, or add a new server dependency.
+Rules language does not expose a general loop/all() for validating arbitrary list elements. Use explicit short-circuit guarded indices, e.g. rows.size() <= i || isValidLineItemEntry(rows[i]), or equivalent legal bounded helper(s). Type-check and enforce size before indexing; do not access absent indices. Ensure all indices are included exactly once, including 29. The helper must use valid Firestore Rules syntax (not JavaScript), no recursion, no out-of-bounds evaluation, no extra database reads. Keep all existing owner/default-deny rules, field/timestamp immutability, currency validation, six-category allowlist, 30-row limit, optional legacy invoice fields, profile and income permissions untouched. Do not add new restrictions on monetary sum/reconciliation or unrelated fields in this hotfix.
+Firestore limits include 1,000 evaluated expressions per request; a full 30-row modern payload must still be accepted on BOTH create and update. Optimize logically equivalent checks as needed within the allowed helpers. Do not reduce the supported count, skip checks, add permissive OR conditions, or change the app to evade evaluator limits. If no compliant solution can pass the full valid 30-row test, stop with exact measured evidence and explain the architectural trade-off; do not deploy or claim PASS.
+
+Primary references:
+https://firebase.google.com/docs/firestore/security/rules-fields
+https://firebase.google.com/docs/firestore/quotas
+https://firebase.google.com/docs/emulator-suite/connect_firestore
+https://firebase.google.com/docs/rules/unit-tests
+
+4. REGRESSION AND FINAL VERIFICATION GATES
+Keep current tests:
+- Unauthenticated users cannot read or write any collection
+- User profile: owner create, partial update, and denial of ghost fields or cross-user access
+- Invoices: owner CRUD, Kotlin-mirrored queries, optional fields, and security bounds
+- Invoices: 6 categories allowed, 7 denied, 31 rows denied, currency validation, and cross-user denial
+- Incomes: owner CRUD, list query, periodType validation, and cross-user isolation
+
+Add focused tests (descriptive stable names), using normal authenticated client SDK operations under the rules; admin/withSecurityRulesDisabled may seed test fixtures only, never assert acceptance. Use an explicitly isolated demo-no-project with localhost emulator host/port, fail closed if no local emulator is reachable or project is not demo-no-project. No live ADC, actual user's account or real project access.
+A. Regression proof: show baseline accepts a valid first row with a malformed second or final row on create AND update. Demonstrate the new regression test fails against baseline before rules edits (expected negative assertion, not syntax/transport error). Preserve the tests and do not rerun already successful unrelated Android tests.
+B. Valid payloads: 0/missing/null lineItems as already permitted, 1 legacy row with optional fields absent, 2 and 30 fully valid modern rows containing quantity and unitPrice with representative six categories; all successful on create and update. Valid custom currency, standard currencies, and existing data shape remain accepted. Verify read-back lineItems lengths and values. 31 denied on both create/update.
+C. Every index: for each index 0..29 independently replace that single entry in an otherwise valid 30-row list with an invalid entry; assert permission-denied on create AND update. Use a meaningful sentinel (e.g. category outside the allowlist) and a valid companion control. Include malformed non-map, missing required keys, name empty/overlong/wrong type, price zero/negative/out-of-range/wrong type, unknown category, quantity zero/fractional/too large/null/wrong type, and unitPrice negative/zero/out-of-range/wrong type. Exercise these field-specific cases at a late index, not merely index 0. Cover both optional-absent and allowed null unitPrice with a positive control.
+D. Atomicity and permission preservation: denied create leaves no record; denied update leaves all fields exactly unchanged, including timestamps and list content. Use unique synthetic IDs, use the legitimate owner's read after each relevant denial. Cross-user read/write and unauthenticated denial still pass; no weakening of protected fields or allowlists. Do not depend on order between test cases or production time/account state.
+E. Rules compilation and final local emulator suite: use existing installed tooling and package manifest, no dependency changes. Ensure current five suites and all added cases pass exactly once against the final source state, with case counts and exit codes:
+GCP_PROJECT=demo-no-project firebase emulators:exec --project demo-no-project --only firestore "node --test firestore.test.js"
+If command/path differs due to the existing environment, report exact equivalent and justification. No Android rebuild/unit suite required because all Android source and resources must remain byte-identical. No success claims based on skipped, mocked, or service-unavailable tests.
+
+5. DATABASE TARGET / RELEASE BOUNDARY
+Production config firebase.json explicitly maps firestore.rules to the named database ai-studio-android-9349abd8-83b0-4146-8a1c-bf3837e5e81d. MainActivity.kt and FawateeriRepository.kt select that named database using the existing resource; preserve both. Existing rules-unit-testing context.firestore() uses the default emulator database unless the test API explicitly selects another. A default emulator rules pass only verifies the tested ruleset, not deployment or live named-database Android behavior. State the exact database(s) exercised; ensure the actual tested local ruleset is the edited one. If supported by already installed tools without project config/dependency changes, also verify the configured named database under the same demo project with explicitly loaded rules, owner valid write and malformed late-row/cross-user denial (an implicitly created open-rules database is not valid evidence). If unsupported, clearly record named-database emulator verification NOT EXECUTED and why; do not access live Firebase to compensate.
+No production deployment. The owner must approve any later named database deployment separately. Do not claim live saves succeeded or the original 9 Stitch states passed visually. These are separate owner acceptance tasks.
+
+6. POSTFLIGHT & DELIVERY
+Compare complete repository-content inventory to pre-edit, show precisely two edited files, zero unauthorized changes and zero additions/deletions (platform-owned attachments reported separately). Verify all 41 PROTECT hashes and 55/55 design assets remain unchanged. Report edited files' exact final line ranges and pre/post hashes, actual evaluator limits encountered (or maximum 30-row acceptance evidence), all commands, test names/case counts, exit codes, exact negative and positive evidence, atomically unchanged data after rejected updates, named/default database distinction, and explicit remaining limitations. No further phase or deployment.
+
+Mandatory final delivery: Write an ENGLISH Markdown report named My-Bills-Firestore-H2-Execution-Report.md and expose it as a user-visible downloadable AI Studio Artifact. Do not place the report inside the repository. Include date/time (TRT), source pin, raw pre/post hashes, before/after evidence and final PASS/BLOCKED verdict. The chat response may be a short English summary only, but the complete report MUST be in the .md Artifact. Stop immediately after the scoped implementation and verification.
+
+APPENDIX A — BASELINE SHA-256 LEDGER (43 entries)
+Only firestore.rules and firestore.test.js are EDIT. The remaining 41 are PROTECT.
+477180476e17d5492a4a712f0c862a3794ff7fee66831f08aa0c76d2e41233ac  app/build.gradle.kts
+4af3e9fdae5e57fac0f73b03d35d5d571efae0f86da97174536818e99e8a9e27  app/src/main/AndroidManifest.xml
+58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd  app/src/main/assets/licenses/Material-Symbols-LICENSE.txt
+472cbe7c25441df63e9c7864b43eb3c0f4b3df950c66a76224e6cfe1eae843fb  app/src/main/assets/licenses/Rubik-OFL.txt
+a8847fb19881529a7fc068fd61e849e4e10525f882187a73e3fb3cdc23b61042  app/src/main/java/com/example/auth/GoogleAuthHelper.kt
+85fed2b26dcecfe0d676e012eb20fa583c58afdc10c7d562f24dda56ea68d44c  app/src/main/java/com/example/data/DashboardProjection.kt
+f8065af8177415cfb683f0ca5592ab78d42ccd4c274eab249bf31df9479c5988  app/src/main/java/com/example/data/FawateeriRepository.kt
+7cd6d391f3f0c872481844be6ff480d5a009806aea1da5bb66916dc397151d05  app/src/main/java/com/example/data/FirestoreErrorHandler.kt
+2dd7ac8a0dd3d7db204b3f668562067dd551f2d6ab1cd40eddc03033d021e774  app/src/main/java/com/example/data/Formatters.kt
+c8000d9af2d25449bf1f3208f4d42c2c7584ae17c3cec041154948717eeb13a4  app/src/main/java/com/example/data/InvoiceDraft.kt
+5c56ab81e1db1d72fde3b3732401a819cb08dbc056499781a783ac117bf8d12d  app/src/main/java/com/example/data/Models.kt
+df31073bccab829a3ae5fb4d34b2e765944b1a067594ea00216ba1dfdac45fd4  app/src/main/java/com/example/MainActivity.kt
+36fcab1dbdb5f26700ff5d48bd0f41a29465a266d8467ce4095143ca6b65c101  app/src/main/java/com/example/ui/components/BalanceCarousel.kt
+f913b1fa76a3cca0e3f8ec8f32d30d7077169305962f1022a0e7a47fc64d4d14  app/src/main/java/com/example/ui/components/InvoiceComponents.kt
+603a5bb028d5e657e5cebec55f143eabdbd96322c9783b03cc47c368f2a7d8a2  app/src/main/java/com/example/ui/components/StitchIcons.kt
+6cdf0f42582ddb16b29a2c2a35aef48637ae70bf928ba90f1357ad359f5cf5b0  app/src/main/java/com/example/ui/FawateeriViewModel.kt
+c0b1c6cec9354155e09fb5da44590b37e179226ff69100c9dd655b60a83a76ed  app/src/main/java/com/example/ui/screens/AnalyticsScreen.kt
+fe1546274400713e75b6840a80b6ac23d2fd7c8976773d2343f6c7d72d5259e1  app/src/main/java/com/example/ui/screens/AuthScreen.kt
+8f3797f7f8e89777025b5f9e1e44cef2a8dd80bb4a2987bc713ef4b1d3c8d2ea  app/src/main/java/com/example/ui/screens/HomeScreen.kt
+d934f8625ec8f7e7c8d4ccd03aa93f080cf8456c51520d873ea431cba56ac7b5  app/src/main/java/com/example/ui/screens/IncomeEntryScreen.kt
+db853399b0644cfb2150902e6bed839404a33ce42e7988cdea413338b33f4fe1  app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+d4b1659482992578680bab73b3ddd5eb5c40f3698fb5d175946a566b7b741c75  app/src/main/java/com/example/ui/theme/Color.kt
+0c73895c47a2f036c1afd486e430bad9cb7d69846d541b51fe77c5868b324798  app/src/main/java/com/example/ui/theme/Theme.kt
+e44a24725cfa44f98ff8328cf4ca2d3ce08e7131b70d16ecff0330870d2a22a0  app/src/main/java/com/example/ui/theme/Type.kt
+eb70395288eb1fe4abab5af7f46b7d3d463fff6215f264488c7508bcb36cbb7c  app/src/main/res/font/rubik_bold.ttf
+5a640dd2d794bde9ac35773d9d5333f93e55a98d2ddf33452d64fd7f5addb196  app/src/main/res/font/rubik_medium.ttf
+5011ff17eba3fe36ca8c37ca9e52753bcb85a84644574f6858b7ad3bf0cb2cad  app/src/main/res/font/rubik_semibold.ttf
+2e5d19fe1795e58d28da0b26bb77ee7020d67ff48e99b21cb82dc6c39908a9d9  app/src/main/res/font/rubik.ttf
+7425862ad55acb3449423d9ea28504e6eb3874a18d4c344967b9ad6b7c5275db  app/src/main/res/values/strings.xml
+f552bd57c57bd0e1111e587d0df45cdc6a15f6aec9a07298d38bce05aeb7f1ed  app/src/test/java/com/example/data/DashboardProjectionTest.kt
+204a4ee01d5dc3aa7621ed196a425e6603d3cc7e1ec6d5bb0bbbbc94d5363433  app/src/test/java/com/example/data/InvoiceDraftTest.kt
+e9823d7a6ec7385131322253207cb1f5364991c8baa016855841f5b386a7150c  app/src/test/java/com/example/ui/AnalyticsScreenTest.kt
+dfdeb6ad267c483153fb2970f6c83bbba43116e9bc55bd0cc6c7e13f0eaa13be  app/src/test/java/com/example/ui/FawateeriHomeScreenTest.kt
+745c872efaee13c4f216f00db7aa1629832f11ca8679c0538b1c7b09cae36d6c  app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+6d80eb59c5546c5d46e3d50069fb4a45abcc6e825f095e801be7493d4f0c5e79  codemagic.yaml
+b37afafefae39622d2ea452084a58c96a5a7b034004e864ea54d1569bc9ef599  DESIGN_CONTRACT.md
+71a7d497bb9baa6d724ab10f05d8375631f2edef0b9e6d65eca22e35d91dca48  design/stitch/README.md
+d5c9a38c1bd08fe6364318b1d8f0e5562bfe6a1f08c021029539158327885688  design/stitch/SHA256SUMS
+fc1ee4fb7c9b001bcd534562f48f03b668f0860528903261f9e04fe9e185e712  firebase-blueprint.json
+cc3abaf2e06f193d40e45771aa1da036f3bab2f396350625653c6bab54b614e0  firebase.json
+8e83fc753aa63aab5397f5e73f73cecb38df7d1a9ba17c54e6da4980cb4f045d  firestore.rules
+359f12882b8d0970b3e1c0f90e635f92960a636e7856b2971893b537b5a9848e  firestore.test.js
+18b622cd99b207e60c1289b3884e906a0e038c700cde9fa089047cea72bf50b6  gradle/libs.versions.toml

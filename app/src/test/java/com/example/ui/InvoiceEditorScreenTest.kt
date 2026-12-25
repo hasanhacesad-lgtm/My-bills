@@ -425,4 +425,61 @@ class InvoiceEditorScreenTest {
         assertNotNull(savedSnapshot)
         assertEquals(4_550L, savedSnapshot!!.amountMinor)
     }
+
+    @Test
+    fun `in flight save blocks duplicate taps allows back and failed save preserves dirty input`() {
+        var isSavingState by mutableStateOf(false)
+        var saveCount = 0
+        var backCount = 0
+
+        composeRule.setContent {
+            FawateeriTheme {
+                InvoiceEditorScreen(
+                    editingInvoice = null,
+                    isSaving = isSavingState,
+                    onBack = { backCount++ },
+                    onSave = { _, _ ->
+                        saveCount++
+                        isSavingState = true
+                    },
+                    onDelete = {},
+                    editorSessionKey = "new_h1_test",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("row_name_0").performTextInput("عصير طازج")
+        composeRule.onNodeWithTag("row_qty_0").performTextClearance()
+        composeRule.onNodeWithTag("row_qty_0").performTextInput("2")
+        composeRule.onNodeWithTag("row_price_0").performTextInput("18.50")
+        composeRule.onNodeWithTag("row_category_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("category_option_0_GROCERIES").performClick()
+        composeRule.waitForIdle()
+
+        // First tap triggers save and sets isSaving=true; second tap while saving must NOT invoke onSave again
+        composeRule.onNodeWithTag("save_invoice_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("save_invoice_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("In-flight save must block duplicate taps", 1, saveCount)
+
+        // Back button remains responsive while saving
+        composeRule.onNodeWithTag("editor_back_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, backCount)
+
+        // Save fails/conflicts (isSaving returns false): all dirty row fields remain intact for retry
+        composeRule.runOnIdle { isSavingState = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("row_name_0").assertTextContains("عصير طازج")
+        composeRule.onNodeWithTag("row_qty_0").assertTextContains("2")
+        composeRule.onNodeWithTag("row_price_0").assertTextContains("18.50")
+
+        // Retry tap now works cleanly
+        composeRule.onNodeWithTag("save_invoice_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, saveCount)
+    }
 }

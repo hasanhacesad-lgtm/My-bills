@@ -4,12 +4,14 @@ import com.example.ui.FawateeriUiState
 import com.example.ui.FawateeriViewModel
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -66,6 +68,8 @@ class InvoiceRepositoryContractTest {
         var failCommitAfterApply: Exception? = null
         var onBeforeBatchCommit: (() -> Unit)? = null
         var onBeforeChildRead: ((String, Int) -> Unit)? = null
+        var parentReadOverride: ((uid: String, invoiceId: String) -> RawDocument?)? = null
+        var parentLookupOverride: ((uid: String, invoiceId: String) -> RawDocumentLookupResult?)? = null
         var childReadOverride: ((uid: String, invoiceId: String, callIndex: Int) -> RawCollectionSnapshot?)? = null
         private val childCallCounter = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -122,9 +126,26 @@ class InvoiceRepositoryContractTest {
         override fun observeInvoiceParents(uid: String): Flow<RawCollectionSnapshot> = flowFor(uid)
 
         override suspend fun getInvoiceParent(uid: String, invoiceId: String, fromServer: Boolean): RawDocument? {
+            parentReadOverride?.invoke(uid, invoiceId)?.let { return it }
             val data = parents[uid]?.get(invoiceId) ?: return null
             return RawDocument(id = invoiceId, data = data, isFromCache = false, hasPendingWrites = false)
         }
+
+        override suspend fun getInvoiceParentResult(
+            uid: String,
+            invoiceId: String,
+            fromServer: Boolean,
+        ): RawDocumentLookupResult {
+            parentLookupOverride?.invoke(uid, invoiceId)?.let { return it }
+            val doc = getInvoiceParent(uid, invoiceId, fromServer)
+            return RawDocumentLookupResult(
+                document = doc,
+                isFromCache = doc?.isFromCache ?: false,
+                hasPendingWrites = doc?.hasPendingWrites ?: false,
+            )
+        }
+
+        var childSuspendGate: ((uid: String, invoiceId: String, callIndex: Int) -> CompletableDeferred<Unit>?)? = null
 
         override suspend fun getInvoiceLineItems(
             uid: String,
@@ -133,6 +154,7 @@ class InvoiceRepositoryContractTest {
         ): RawCollectionSnapshot {
             val callNum = childCallCounter.computeIfAbsent("$uid/$invoiceId") { AtomicInteger(0) }.incrementAndGet()
             onBeforeChildRead?.invoke(invoiceId, callNum)
+            childSuspendGate?.invoke(uid, invoiceId, callNum)?.await()
             if (childQueryDelayMs > 0L) delay(childQueryDelayMs)
             childReadOverride?.invoke(uid, invoiceId, callNum)?.let { return it }
             val docs = lineItems[uid]?.get(invoiceId).orEmpty().entries.map { (slotId, data) ->
@@ -216,6 +238,8 @@ class InvoiceRepositoryContractTest {
         uidRef: () -> String?,
         incomes: List<IncomeRecord> = emptyList(),
         retryDelayMs: Long = 0L,
+        profileObservationProvider: ((String) -> Flow<ProfileObservation>)? = null,
+        incomesObservationProvider: ((String) -> Flow<IncomeObservation>)? = null,
     ): FawateeriRepository = FawateeriRepository(
         db = null,
         auth = null,
@@ -227,6 +251,8 @@ class InvoiceRepositoryContractTest {
         incomesFlowProvider = { flowOf(incomes) },
         workspaceInitProvider = { Result.success(Unit) },
         periodUpdateProvider = { _, _ -> Result.success(Unit) },
+        profileObservationProvider = profileObservationProvider,
+        incomesObservationProvider = incomesObservationProvider,
     )
 
     private fun makeLines(count: Int, prefix: String = "منتج"): List<InvoiceLineItem> =
@@ -783,5 +809,747 @@ class InvoiceRepositoryContractTest {
                 "singleBump(queries=${singleBump.childQueriesIssued},rows=${singleBump.childDocsRead},cacheHits=${singleBump.cacheHits})"
         )
         job.cancel()
+    }
+
+    // ---- H1A: Exact Persisted Create Intent Reconciliation & Authoritative Metadata ----
+
+    @Test
+    fun h1PendingCreateReconcilesExactIntentOnly() = runTest {
+        val uid = "alice_h1a"
+        var activeUid: String? = uid
+        val ds = FakeInvoiceDataSource()
+        val repo = makeRepo(ds, { activeUid })
+        val vm = FawateeriViewModel(repo, uid)
+        advanceUntilIdle()
+
+        val fixedDateMs = 1_735_500_000_000L
+        val originalLines = listOf(
+            InvoiceLineItem(
+                name = "خبز",
+                price = 20.0,
+                category = InvoiceCategory.GROCERIES.wireValue,
+                quantity = 1,
+                unitPrice = 20.0,
+                slot = 0,
+                unitPriceMinor = 2_000L,
+                lineTotalMinor = 2_000L,
+            ),
+            InvoiceLineItem(
+                name = "حليب",
+                price = 30.0,
+                category = InvoiceCategory.GROCERIES.wireValue,
+                quantity = 1,
+                unitPrice = 30.0,
+                slot = 1,
+                unitPriceMinor = 3_000L,
+                lineTotalMinor = 3_000L,
+            ),
+        )
+
+        // 1. Simulate batch committed on server followed by ambiguous network timeout
+        ds.failCommitAfterApply = RuntimeException("ambiguous_network_timeout")
+        var completeCount = 0
+        vm.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            customCurrencyLabel = null,
+            onComplete = { completeCount++ },
+        )
+        advanceUntilIdle()
+
+        assertEquals("Ambiguous failure must NOT invoke onComplete", 0, completeCount)
+        assertEquals("Exactly one batch committed before timeout", 1, ds.committedBatches.size)
+        val persistedId = ds.parents[uid]!!.keys.single()
+        val snapshotParentBefore = ds.parents[uid]!![persistedId]!!.toMap()
+        val snapshotRowsBefore = ds.lineItems[uid]!![persistedId]!!.mapValues { it.value.toMap() }
+
+        // 2. Changed row names with SAME count (2) and SAME aggregate (50.00) MUST CONFLICT
+        val alteredNames = listOf(
+            originalLines[0].copy(name = "منتج مختلف ١"),
+            originalLines[1].copy(name = "منتج مختلف ٢"),
+        )
+        vm.saveInvoice(
+            editingInvoiceId = null,
+            title = "منتج مختلف ١، منتج مختلف ٢",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = alteredNames,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            customCurrencyLabel = null,
+            onComplete = { completeCount++ },
+        )
+        advanceUntilIdle()
+        assertEquals("Altered names with same total/count must NOT succeed", 0, completeCount)
+        assertEquals("Conflict must NOT issue any extra batch commit", 1, ds.committedBatches.size)
+
+        // 3. Reordered rows with SAME count & total MUST CONFLICT
+        val reorderedLines = listOf(
+            originalLines[1].copy(slot = 0),
+            originalLines[0].copy(slot = 1),
+        )
+        val reorderedRes = repo.addInvoice(
+            userId = uid,
+            title = "حليب، خبز",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = reorderedLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Reordered rows must conflict", reorderedRes.exceptionOrNull() is InvoiceConflictException)
+
+        // 4. Changed category with SAME names, count & total MUST CONFLICT
+        val alteredCategory = listOf(
+            originalLines[0].copy(category = InvoiceCategory.CLEANING.wireValue),
+            originalLines[1],
+        )
+        val catRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.CLEANING, InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = alteredCategory,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Changed category must conflict", catRes.exceptionOrNull() is InvoiceConflictException)
+
+        // 5. Same line total via different quantity x unitPrice (2 x 10 vs 1 x 20) MUST CONFLICT
+        val alteredQtyUnit = listOf(
+            originalLines[0].copy(quantity = 2, unitPrice = 10.0, unitPriceMinor = 1_000L, lineTotalMinor = 2_000L),
+            originalLines[1],
+        )
+        val qtyRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = alteredQtyUnit,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Changed quantity/unitPrice with same lineTotal must conflict", qtyRes.exceptionOrNull() is InvoiceConflictException)
+
+        // 6. Changed receipt flag/URI or notes with IDENTICAL rows & aggregate MUST CONFLICT
+        val alteredNotesRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة مختلفة",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Changed notes must conflict", alteredNotesRes.exceptionOrNull() is InvoiceConflictException)
+
+        val alteredReceiptUriRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/other",
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Changed receiptPhotoUri must conflict", alteredReceiptUriRes.exceptionOrNull() is InvoiceConflictException)
+
+        val alteredReceiptFlagRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Changed hasReceiptPhoto must conflict", alteredReceiptFlagRes.exceptionOrNull() is InvoiceConflictException)
+
+        // 7. Changed date or currency MUST CONFLICT
+        val alteredDateRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs + 60_000L,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Changed date must conflict", alteredDateRes.exceptionOrNull() is InvoiceConflictException)
+
+        // 8. Pending / cached parent or child metadata MUST fail closed (never false success, never extra write)
+        ds.parentReadOverride = { _, id ->
+            RawDocument(id = id, data = snapshotParentBefore, isFromCache = false, hasPendingWrites = true)
+        }
+        val pendingParentRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Pending-write parent must NOT succeed", pendingParentRes.isFailure)
+        ds.parentReadOverride = null
+
+        ds.childReadOverride = { _, _, _ ->
+            RawCollectionSnapshot(
+                documents = snapshotRowsBefore.entries.map { (slot, map) ->
+                    RawDocument(id = slot, data = map, isFromCache = true, hasPendingWrites = false)
+                },
+                isFromCache = true,
+                hasPendingWrites = false,
+            )
+        }
+        val cachedChildRes = repo.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = persistedId,
+        )
+        assertTrue("Cached child snapshot must NOT succeed", cachedChildRes.isFailure)
+        ds.childReadOverride = null
+
+        // Verify persisted prior parent & rows remain 100% untouched after all conflict/pending checks
+        assertEquals(1, ds.committedBatches.size)
+        assertEquals(snapshotParentBefore, ds.parents[uid]!![persistedId])
+        assertEquals(snapshotRowsBefore, ds.lineItems[uid]!![persistedId])
+
+        // 9. Back navigation / beginNewInvoiceSession while ambiguous MUST NOT clear pending ID and cause duplicates
+        val dsBack = FakeInvoiceDataSource()
+        val repoBack = makeRepo(dsBack, { activeUid })
+        val vmBack = FawateeriViewModel(repoBack, uid)
+        advanceUntilIdle()
+        dsBack.failCommitAfterApply = RuntimeException("timeout_before_back")
+        var backComplete = 0
+        vmBack.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://receipt/orig",
+            notes = "ملاحظة أولى",
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            onComplete = { backComplete++ },
+        )
+        advanceUntilIdle()
+        assertEquals(0, backComplete)
+        assertEquals(1, dsBack.committedBatches.size)
+
+        // User presses Back and opens New Invoice again in the same session
+        vmBack.clearPendingCreateSession()
+        vmBack.beginNewInvoiceSession()
+
+        // Resubmitting normalized identical values (whitespace trimmed by canonical writer) MUST reconcile without a 2nd batch!
+        val normalizedIdenticalLines = listOf(
+            originalLines[0].copy(name = "  خبز  "),
+            originalLines[1].copy(name = " حليب "),
+        )
+        vmBack.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "  content://receipt/orig  ",
+            notes = "  ملاحظة أولى  ",
+            lineItems = normalizedIdenticalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            onComplete = { backComplete++ },
+        )
+        advanceUntilIdle()
+        assertEquals("Normalized identical replay must invoke onComplete once", 1, backComplete)
+        assertEquals("Must NOT create duplicate invoice after back/reopen", 1, dsBack.committedBatches.size)
+        assertEquals(1, dsBack.parents[uid]!!.size)
+
+        // 10. Rapid double-tap save before coroutine dispatch emits only ONE commit
+        val dsTap = FakeInvoiceDataSource()
+        val repoTap = makeRepo(dsTap, { activeUid })
+        val vmTap = FawateeriViewModel(repoTap, uid)
+        advanceUntilIdle()
+        var tapComplete = 0
+        repeat(2) {
+            vmTap.saveInvoice(
+                editingInvoiceId = null,
+                title = "خبز، حليب",
+                amount = 50.0,
+                categories = listOf(InvoiceCategory.GROCERIES),
+                hasReceiptPhoto = false,
+                receiptPhotoUri = null,
+                notes = null,
+                lineItems = originalLines,
+                invoiceDateMs = fixedDateMs,
+                currencyCode = InvoiceCurrencyCode.TRY,
+                onComplete = { tapComplete++ },
+            )
+        }
+        advanceUntilIdle()
+        assertEquals("Double-tap save must issue exactly one commit", 1, dsTap.committedBatches.size)
+        assertEquals("Double-tap save must invoke onComplete once", 1, tapComplete)
+
+        // 11. Rapid double-tap delete before coroutine dispatch issues only ONE tombstone commit
+        val targetDeleteId = dsTap.parents[uid]!!.keys.single()
+        var deleteComplete = 0
+        repeat(2) {
+            vmTap.deleteInvoice(
+                invoiceId = targetDeleteId,
+                editBase = InvoiceEditBase(
+                    invoiceId = targetDeleteId,
+                    storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+                    baseRevision = 1,
+                    baseItemCount = 2,
+                ),
+                onComplete = { deleteComplete++ },
+            )
+        }
+        advanceUntilIdle()
+        assertEquals("Double-tap delete must issue exactly one delete batch", 2, dsTap.committedBatches.size)
+        assertEquals("Double-tap delete must invoke onComplete once", 1, deleteComplete)
+
+        // 12. Non-existent parent lookup carrying hasPendingWrites=true MUST fail closed (no new batch commit)
+        val dsPendingAbsent = FakeInvoiceDataSource()
+        val repoPendingAbsent = makeRepo(dsPendingAbsent, { activeUid })
+        dsPendingAbsent.parentLookupOverride = { _, _ ->
+            RawDocumentLookupResult(document = null, isFromCache = false, hasPendingWrites = true)
+        }
+        val pendingAbsentRes = repoPendingAbsent.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = "inv_pending_absent",
+        )
+        assertTrue(
+            "Pending-write non-existence must fail closed with authoritative read exception",
+            pendingAbsentRes.exceptionOrNull() is InvoiceAuthoritativeReadException,
+        )
+        assertEquals("Must NOT issue commit on pending-write absence", 0, dsPendingAbsent.committedBatches.size)
+        dsPendingAbsent.parentLookupOverride = null
+
+        // 13. Foreign-owned or corrupt persisted parent on retry MUST fail closed (never success, never extra batch)
+        val dsForeign = FakeInvoiceDataSource()
+        val repoForeign = makeRepo(dsForeign, { activeUid })
+        val tsForeign = dsForeign.nextTimestamp()
+        dsForeign.seedParent(
+            uid,
+            "inv_foreign",
+            mapOf(
+                "userId" to "other_user",
+                "schemaVersion" to 2L,
+                "state" to "ACTIVE",
+                "revision" to 1L,
+                "itemCount" to 2L,
+                "invoiceDateMs" to fixedDateMs,
+                "currencyCode" to "TRY",
+                "hasReceiptPhoto" to false,
+                "createdAt" to tsForeign,
+                "updatedAt" to tsForeign,
+            ),
+        )
+        val foreignRes = repoForeign.addInvoice(
+            userId = uid,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            pendingInvoiceId = "inv_foreign",
+        )
+        assertTrue("Foreign owner must fail with integrity exception", foreignRes.exceptionOrNull() is InvoiceDataIntegrityException)
+        assertEquals(0, dsForeign.committedBatches.size)
+
+        // 14. Server-generated timestamp difference alone does NOT cause mismatch; conflict resolution allows deliberate new create
+        val dsTs = FakeInvoiceDataSource()
+        val repoTs = makeRepo(dsTs, { activeUid })
+        val vmTs = FawateeriViewModel(repoTs, uid)
+        advanceUntilIdle()
+        dsTs.failCommitAfterApply = RuntimeException("timeout_for_ts_check")
+        var tsComplete = 0
+        vmTs.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            onComplete = { tsComplete++ },
+        )
+        advanceUntilIdle()
+        val tsId = dsTs.parents[uid]!!.keys.single()
+        // Mutate ONLY server-generated createdAt/updatedAt timestamps on server doc
+        val newerTs = Timestamp(1_740_000_000L, 0)
+        dsTs.seedParent(uid, tsId, dsTs.parents[uid]!![tsId]!! + mapOf("createdAt" to newerTs, "updatedAt" to newerTs))
+        // First trigger a conflict with different currency, then resolve explicitly
+        vmTs.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.USD,
+            onComplete = { tsComplete++ },
+        )
+        advanceUntilIdle()
+        assertEquals("Changed currency must conflict", 0, tsComplete)
+        assertNotNull("Conflict message should be exposed", vmTs.pendingCreateConflict.value)
+        // Exact replay still reconciles cleanly despite different server timestamps (zero extra commits)
+        vmTs.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            onComplete = { tsComplete++ },
+        )
+        advanceUntilIdle()
+        assertEquals("Exact replay with different server timestamps must succeed once", 1, tsComplete)
+        assertEquals("Zero extra batch commits on exact replay", 1, dsTs.committedBatches.size)
+        assertNull("Conflict cleared on confirmed replay", vmTs.pendingCreateConflict.value)
+
+        // 15. Auth switch & same-UID sign-out/re-sign-in invalidation: stale callback cannot navigate new session
+        val dsAuth = FakeInvoiceDataSource()
+        var switchingUid: String? = uid
+        val repoAuth = makeRepo(dsAuth, { switchingUid })
+        val vmSession1 = FawateeriViewModel(repoAuth, uid)
+        advanceUntilIdle()
+        var staleCallbackFired = 0
+        dsAuth.onBeforeBatchCommit = {
+            // Simulate sign-out -> same-UID re-sign-in while old session commit is in-flight
+            switchingUid = null
+            vmSession1.invalidateSession()
+            switchingUid = uid
+        }
+        vmSession1.saveInvoice(
+            editingInvoiceId = null,
+            title = "خبز، حليب",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = originalLines,
+            invoiceDateMs = fixedDateMs,
+            currencyCode = InvoiceCurrencyCode.TRY,
+            onComplete = { staleCallbackFired++ },
+        )
+        advanceUntilIdle()
+        assertEquals("Invalidated session callback MUST NOT fire into new session", 0, staleCallbackFired)
+        assertNull("Invalidated session pending operation must be cleared", vmSession1.currentPendingCreateOperation())
+    }
+
+    // ---- H1B: Authoritative 3-Stream Coverage, Pre-Hydration Stale, Superseded Gen & Session Invalidation ----
+
+    @Test
+    fun h1DashboardCoverageAndSessionInvalidation() = runTest {
+        val uid = "alice_h1b"
+        var activeUid: String? = uid
+        val ds = FakeInvoiceDataSource()
+        val ts = ds.nextTimestamp()
+        val nowMs = System.currentTimeMillis()
+
+        val incomesFlow = MutableSharedFlow<IncomeObservation>(replay = 1, extraBufferCapacity = 16)
+        val profileFlow = MutableSharedFlow<ProfileObservation>(replay = 1, extraBufferCapacity = 16)
+
+        // 1. Cold cache / pending on any stream -> Loading (NEVER zero balance presented as fresh truth)
+        ds.emitParentSnapshot(uid, isFromCache = true, hasPendingWrites = false)
+        incomesFlow.tryEmit(IncomeObservation(emptyList(), StreamCoverageState.PENDING_INITIAL))
+        profileFlow.tryEmit(ProfileObservation(null, StreamCoverageState.PENDING_INITIAL))
+
+        val repo = makeRepo(
+            ds = ds,
+            uidRef = { activeUid },
+            profileObservationProvider = { profileFlow },
+            incomesObservationProvider = { incomesFlow },
+        )
+        val vm = FawateeriViewModel(repo, uid)
+        val states = mutableListOf<FawateeriUiState>()
+        val collectJob = launch { vm.uiState.collect { states.add(it) } }
+        advanceUntilIdle()
+        assertEquals("Cold unconfirmed streams must stay Loading", FawateeriUiState.Loading, states.last())
+
+        // Server-confirmed empty invoices + incomes + absent profile -> valid Fresh empty with MONTHLY default
+        ds.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        incomesFlow.tryEmit(IncomeObservation(emptyList(), StreamCoverageState.CONFIRMED))
+        profileFlow.tryEmit(ProfileObservation(null, StreamCoverageState.CONFIRMED))
+        advanceUntilIdle()
+        val confirmedEmpty = states.last() as FawateeriUiState.Success
+        assertFalse(confirmedEmpty.isStaleUpdating)
+        assertNull(confirmedEmpty.syncStatusMessage)
+        assertEquals(CyclePeriod.MONTHLY, confirmedEmpty.data.selectedPeriod)
+        assertTrue(confirmedEmpty.data.allInvoices.isEmpty())
+
+        // 2. Profile permission error MUST emit Error (NEVER silently default to MONTHLY!)
+        val dsProfileErr = FakeInvoiceDataSource()
+        dsProfileErr.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        val repoProfileErr = makeRepo(
+            ds = dsProfileErr,
+            uidRef = { uid },
+            profileObservationProvider = {
+                flow { throw SecurityException("PERMISSION_DENIED_PROFILE") }
+            },
+            incomesObservationProvider = { flowOf(IncomeObservation(emptyList(), StreamCoverageState.CONFIRMED)) },
+        )
+        val vmProfileErr = FawateeriViewModel(repoProfileErr, uid)
+        val profileErrStates = mutableListOf<FawateeriUiState>()
+        val errJob = launch { vmProfileErr.uiState.collect { profileErrStates.add(it) } }
+        advanceUntilIdle()
+        assertTrue(
+            "Profile error must emit FawateeriUiState.Error, got ${profileErrStates.last()}",
+            profileErrStates.last() is FawateeriUiState.Error,
+        )
+        errJob.cancel()
+
+        // 3. Seed verified state: invoices 40.00 + 80.00 = 120.00 and income 200.00 -> remaining = 80.00
+        fun seedV2(id: String, rev: Long, amountMinor: Long, name: String) {
+            ds.seedParent(
+                uid,
+                id,
+                mapOf(
+                    "userId" to uid,
+                    "schemaVersion" to 2L,
+                    "state" to "ACTIVE",
+                    "revision" to rev,
+                    "itemCount" to 1L,
+                    "invoiceDateMs" to nowMs,
+                    "currencyCode" to "TRY",
+                    "hasReceiptPhoto" to false,
+                    "createdAt" to ts,
+                    "updatedAt" to ts,
+                ),
+            )
+            ds.seedLineItem(
+                uid,
+                id,
+                "0",
+                mapOf(
+                    "userId" to uid,
+                    "invoiceId" to id,
+                    "slot" to 0L,
+                    "revision" to rev,
+                    "name" to name,
+                    "category" to InvoiceCategory.GROCERIES.wireValue,
+                    "quantity" to 1L,
+                    "unitPriceMinor" to amountMinor,
+                    "updatedAt" to ts,
+                ),
+            )
+        }
+
+        val confirmedIncome200 = listOf(
+            IncomeRecord(
+                id = "inc_200",
+                userId = uid,
+                amount = 200.0,
+                periodType = CyclePeriod.MONTHLY.wireValue,
+                cycleLabel = "الدورة الحالية",
+                cycleStartLabel = "اليوم",
+                recordedAtMs = nowMs,
+            )
+        )
+        seedV2("inv_1", rev = 1L, amountMinor = 4_000L, name = "خبز")
+        seedV2("inv_2", rev = 1L, amountMinor = 8_000L, name = "حليب")
+        incomesFlow.tryEmit(IncomeObservation(confirmedIncome200, StreamCoverageState.CONFIRMED))
+        profileFlow.tryEmit(
+            ProfileObservation(
+                UserProfile(id = uid, userId = uid, selectedPeriod = CyclePeriod.MONTHLY.wireValue),
+                StreamCoverageState.CONFIRMED,
+            )
+        )
+        ds.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        advanceUntilIdle()
+
+        val verifiedBaseline = states.last() as FawateeriUiState.Success
+        assertFalse(verifiedBaseline.isStaleUpdating)
+        assertNull(verifiedBaseline.syncStatusMessage)
+        assertEquals(20_000L, verifiedBaseline.data.cycleIncomeMinor)
+        assertEquals(12_000L, verifiedBaseline.data.cycleExpensesMinor)
+        assertEquals(8_000L, verifiedBaseline.data.remainingBalanceMinor)
+
+        // 4. Pending income update (e.g. local unconfirmed +500) MUST NOT mix into confirmed invoices!
+        val unconfirmedIncome700 = confirmedIncome200 + IncomeRecord(
+            id = "inc_pending",
+            userId = uid,
+            amount = 500.0,
+            periodType = CyclePeriod.MONTHLY.wireValue,
+            cycleLabel = "مؤقت",
+            cycleStartLabel = "اليوم",
+            recordedAtMs = nowMs + 1000L,
+        )
+        incomesFlow.tryEmit(IncomeObservation(unconfirmedIncome700, StreamCoverageState.REFRESHING_STALE))
+        advanceUntilIdle()
+        val staleFromPendingIncome = states.last() as FawateeriUiState.Success
+        assertTrue("Pending income must mark UI stale", staleFromPendingIncome.isStaleUpdating)
+        assertEquals(FawateeriUiState.DEFAULT_STALE_SYNC_MESSAGE, staleFromPendingIncome.syncStatusMessage)
+        assertEquals("Must hold prior confirmed income 200.00, NOT mix pending 700.00", 20_000L, staleFromPendingIncome.data.cycleIncomeMinor)
+        assertEquals("Remaining stays confirmed 80.00", 8_000L, staleFromPendingIncome.data.remainingBalanceMinor)
+
+        // Changing search query during stale state MUST NOT masquerade as confirmed Fresh!
+        vm.onSearchQueryChanged("خبز")
+        advanceUntilIdle()
+        val filteredWhileStale = states.last() as FawateeriUiState.Success
+        assertTrue("Filtering during stale state must stay marked stale", filteredWhileStale.isStaleUpdating)
+        assertEquals(1, filteredWhileStale.data.filteredInvoices.size)
+        vm.onSearchQueryChanged("")
+        incomesFlow.tryEmit(IncomeObservation(confirmedIncome200, StreamCoverageState.CONFIRMED))
+        advanceUntilIdle()
+        assertFalse((states.last() as FawateeriUiState.Success).isStaleUpdating)
+
+        // 5. Refreshed parent snapshot starts async child hydration -> MUST emit explicit STALE (holding 80.00)
+        //    BEFORE child hydration finishes, and superseded generation MUST be cancelled before caching!
+        val gen1Gate = CompletableDeferred<Unit>()
+        val gen2Gate = CompletableDeferred<Unit>()
+        var inv1HydrateCalls = 0
+        ds.childSuspendGate = { _, invoiceId, _ ->
+            if (invoiceId == "inv_1") {
+                inv1HydrateCalls++
+                if (inv1HydrateCalls == 1) gen1Gate else gen2Gate
+            } else {
+                null
+            }
+        }
+
+        // Generation 1 update: inv_1 rev 2 (intermediate 60.00) suspended on gen1Gate
+        seedV2("inv_1", rev = 2L, amountMinor = 6_000L, name = "خبز متوسط")
+        ds.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        advanceUntilIdle()
+
+        val refreshingDuringHydration = states.last() as FawateeriUiState.Success
+        assertTrue("Must explicitly mark stale/refreshing while child hydration is in flight", refreshingDuringHydration.isStaleUpdating)
+        assertEquals(FawateeriUiState.DEFAULT_STALE_SYNC_MESSAGE, refreshingDuringHydration.syncStatusMessage)
+        assertEquals("Must hold old confirmed remaining 80.00 during hydration", 8_000L, refreshingDuringHydration.data.remainingBalanceMinor)
+
+        // Generation 2 supersedes generation 1 BEFORE gen1Gate completes: inv_1 rev 3 = 90.00, inv_2 rev 2 = 40.00 -> total 130.00, remaining 70.00!
+        seedV2("inv_1", rev = 3L, amountMinor = 9_000L, name = "خبز محدث")
+        seedV2("inv_2", rev = 2L, amountMinor = 4_000L, name = "حليب محدث")
+        ds.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        advanceUntilIdle()
+        // Complete cancelled gen1Gate — superseded generation must NOT emit or pollute fresh state
+        gen1Gate.complete(Unit)
+        advanceUntilIdle()
+        val stillStaleBeforeGen2Complete = states.last() as FawateeriUiState.Success
+        assertTrue("Still stale until gen2 hydration finishes", stillStaleBeforeGen2Complete.isStaleUpdating)
+        assertEquals("Still holding old confirmed 80.00", 8_000L, stillStaleBeforeGen2Complete.data.remainingBalanceMinor)
+
+        // Complete gen2Gate -> Fresh coherent 90 + 40 = 130 -> remaining 70.00!
+        gen2Gate.complete(Unit)
+        advanceUntilIdle()
+        ds.childSuspendGate = null
+
+        val freshCoherent = states.last() as FawateeriUiState.Success
+        assertFalse("Fresh released only after complete matching hydration", freshCoherent.isStaleUpdating)
+        assertNull(freshCoherent.syncStatusMessage)
+        assertEquals(13_000L, freshCoherent.data.cycleExpensesMinor)
+        assertEquals(7_000L, freshCoherent.data.remainingBalanceMinor)
+
+        // 6. Warm same-revision re-emission reuses cache with 0 child queries and stays bounded <= 4
+        repo.resetMetrics()
+        ds.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        advanceUntilIdle()
+        val warmMetrics = repo.metricsSnapshot()
+        assertEquals(0L, warmMetrics.childQueriesIssued)
+        assertEquals(2L, warmMetrics.cacheHits)
+        assertTrue(warmMetrics.peakConcurrentChildQueries <= 4)
+
+        // 7. Same-UID sign-out / re-sign-in invalidation cancels old VM & clears session cache
+        val stateCountBeforeInvalidate = states.size
+        vm.invalidateSession()
+        advanceUntilIdle()
+        // Re-emitting after invalidation must NOT deliver updates to disposed VM
+        seedV2("inv_1", rev = 4L, amountMinor = 1_000L, name = "بعد الخروج")
+        ds.emitParentSnapshot(uid, isFromCache = false, hasPendingWrites = false)
+        advanceUntilIdle()
+        assertEquals("Invalidated VM must stop emitting", stateCountBeforeInvalidate, states.size)
+
+        // New VM for same UID after relogin starts cleanly with fresh cold cache (cacheHits == 0)
+        repo.resetMetrics()
+        val vmRelogin = FawateeriViewModel(repo, uid)
+        val reloginStates = mutableListOf<FawateeriUiState>()
+        val reloginJob = launch { vmRelogin.uiState.collect { reloginStates.add(it) } }
+        advanceUntilIdle()
+        val reloginFresh = reloginStates.last() as FawateeriUiState.Success
+        assertFalse(reloginFresh.isStaleUpdating)
+        assertEquals("New same-UID session sees fresh rev 4 = 10 + 40 = 50 -> remaining 150", 15_000L, reloginFresh.data.remainingBalanceMinor)
+        assertEquals("Cleared session cache forces authoritative hydration on relogin", 0L, repo.metricsSnapshot().cacheHits)
+
+        collectJob.cancel()
+        reloginJob.cancel()
     }
 }

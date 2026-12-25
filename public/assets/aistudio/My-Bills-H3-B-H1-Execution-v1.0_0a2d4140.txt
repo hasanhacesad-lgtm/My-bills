@@ -1,0 +1,268 @@
+MY BILLS / FAWATEERI — H3-B-H1
+Exact Save Reconciliation, Authoritative Sync State & Draft Continuity
+Execution Contract v1.0 | Issued 2026-12-25 21:44 TRT (UTC+03:00)
+Repository: hasanhacesad-lgtm/My-bills
+Pinned main: 98eaf79f046aad27ac85d69501bcf35b5ff11f36
+Application ID com.aistudio.fawateeri.kzmpxr | versionName 1.0 | versionCode 1
+Kotlin + Jetpack Compose, existing Firebase Auth, named Firestore DB ai-studio-android-9349abd8-83b0-4146-8a1c-bf3837e5e81d, JDK21, existing Gradle wrapper.
+My Bills only — NOT Liquid Notes or The Club.
+
+OWNER DECISION AND HARD STOP
+Owner approved H3-B-H1 after discussion of two actual source-review issues. H3-B at the above pin is implemented but not accepted for rollout. UI Studio independently matched 43 pre/protected raw SHA-256 values, 21 implementation/platform raw SHA-256 values, and all 126 protected prior Git blobs unchanged. Gemini reported B1 7/7 + B2 4/4 rules tests and 44/44 JVM tests, Lint 0 errors and Debug build success. C06 native SDK integration test compiled ONLY, runtime pending. Preserve the direct Firestore V2 architecture, the exact H3-A candidate rules and rules tests, integer-minor-unit contract, 30 item maximum and original Stitch design. This is a narrow correctness patch; do not retest old H2/H3-A, redesign, add services or do C06 runtime yet. No production Firebase access or deployment, no production APK install/release, no Git writes or data migration. Stop after H1 report; owner review before C06.
+
+1. PREFLIGHT AND SCOPE
+Read DESIGN_CONTRACT.md and relevant H3-B source/report, not unrelated work. Confirm main pin and JDK21. If NO_GIT_DIR, do not initialize/reset Git. Use sha256sum -c on all 51 raw-byte entries in Appendix A before edits. Verify all 147 tracked baseline blobs (Appendix B: SHA-1 of b"blob "+ASCII length+b"\0"+raw bytes and exact length); use Python hashlib without Git. Verify 55/55 design/stitch/SHA256SUMS from correct directory, current firewall/rules/test exact hashes; confirm new authorized test file absent. Full pre/post source/test/config/resource/design inventory with raw SHA-256, exclude only generated build/cache/local ignored secrets and separately disclosed AI Studio automatic input copies. Do not read secret contents. Any baseline mismatch or missing path: stop with expected/actual, no rewriting audit or replacing protected source. Every prior file not explicitly allowed below MUST remain byte-identical. No changes to production Firestore rules, firestore.test.js, firestore.h3b.test.js, firebase.json, blueprint, app ID/version, signing, Auth helper, permissions, Manifest, Gradle, Codemagic, dependencies, resources/fonts/strings, themes, icon components, approved Home/Analytics/Income/Auth layouts, design/stitch or DESIGN_CONTRACT.md. No new library, service, new repository schema or persisted fields.
+Allowed modifications ONLY (8 existing files):
+1. app/src/main/java/com/example/data/Models.kt
+2. app/src/main/java/com/example/data/InvoiceDataSource.kt
+3. app/src/main/java/com/example/data/FawateeriRepository.kt
+4. app/src/main/java/com/example/ui/FawateeriViewModel.kt
+5. app/src/main/java/com/example/MainActivity.kt
+6. app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+7. app/src/test/java/com/example/data/InvoiceRepositoryContractTest.kt
+8. app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+One new test ONLY (must not exist initially):
+ app/src/test/java/com/example/ui/AuthenticatedShellStateTest.kt
+No deleted files. C06 instrumented file remains protected; any coverage addition for C06 is a separate follow-up gate. No production test mode/flags.
+Production edit boundaries: Models.kt only transient observation/session or result types needed for these fixes, no wire changes. InvoiceDataSource.kt L112–170 only authoritative read metadata guard/observation as needed; keep actual SDK batch/CAS and paths unchanged. FawateeriRepository.kt L73–150 session/cache scope; L163–243/L248–408/L418–442 read coverage; L517–631 pending create reconciliation; other existing mutation paths only narrow session/authority guards if required, no new wire or behavior. FawateeriViewModel.kt L34–335 state/control; MainActivity.kt L102–446 actual authenticated shell/session, no visual restyling. InvoiceEditorScreen.kt L138–200 and state/actions callback plumbing only, with existing layout and appearance untouched. Tests only targeted assertions; preserve all earlier tests. If further files are required, stop and ask for explicit amendment.
+
+2. H1A — EXACT PERSISTED CREATE INTENT (FIX FIRST)
+Proven source issue: FawateeriRepository.kt L557–581 pendingInvoiceId retry checks revision 1, count, date, currency and aggregate amount/number of rows, but not ordered actual row contents or receipt flag/URI/notes (which are persisted in L585–597). A timeout after first batch commit can falsely success on altered retry with same count & total. Also current Source.SERVER reads can carry pending-write metadata; retry must never reconcile using unconfirmed snapshot or cache. Do not infer that this occurred in a user's real invoice; reproduce using synthetic test data.
+Binding behavior:
+- The stable pending ID belongs to the same create operation/editor session until definitive resolution. Reuse exact confirmed pending ID on ambiguous retry; no second invoice from duplicate taps/timeout/same-session retry. Capture submitted immutable normalized intent before sending it. Preserve draft after failure; changing draft does not overwrite the original pending operation's identity. If status ambiguous, a subsequent submit MUST reconcile that identity before another write. Clear pending state only on exact confirmed replay/ack or explicit safe user resolution after confirmed conflict/absence; do not silently clear/reset IDs on back or new screen while in flight/ambiguous. If user chooses to leave, preserve pending identity/intent for same session until explicit resolution; do not introduce a durable queue or claim process-death idempotency in H1. Do not generate duplicate invoices after a timeout merely because ID was cleared. Guard double save/delete before coroutine dispatch or equivalent atomic single-flight admission; clear in finally. Preserve existing exact V2 batch create/update/delete and stale revision behavior.
+- Reconcile only an authoritative server-confirmed parent and complete server-confirmed child snapshot; verify per-document and collection metadata (isFromCache=false, hasPendingWrites=false), correct owner/ID/schemaVersion/state/revision1/count, contiguous complete ordered slot identities and all fields via actual strict InvoiceV2Codec. Source.SERVER alone does not guarantee no local overlay; check flags before claiming absence/existence or success. If missing/invalid/pending/stale/foreign/mixed revision, fail closed, no success, appropriate retry/conflict. Confirmed nonexistence only allows the pending identity's intended create; never fall back to another ID. For an existing ID, **exact normalized persisted intent** equality required. Compare all normalized parent-owned fields as encoded by existing canonical writer (invoiceDateMs, currencyCode, customCurrencyLabel, hasReceiptPhoto, receiptPhotoUri, notes, itemCount/owner/ID/ACTIVE/rev1); compare complete ordered children slot by slot: name, category, quantity, unitPriceMinor, derived lineTotalMinor as exact checked integers, identity/revision. Compare normalized absent/null fields according to writer semantics; use existing strict codec/normalized draft values; no floating sum or display title equality as primary proof. Exclude only server-generated timestamps from intent equality (still require valid timestamp schema). Do NOT add persisted fingerprint/schema key or alter rules. Do not invent values or compare only aggregate/count/hash of incomplete payload.
+- Exact replay of original submitted intent and server-confirmed matching record returns existing ID, emits one normal success, no extra commit. A changed row/name/category/order/quantity/price or notes/receipt metadata with same total/count is conflict, no new batch or false success; preserve edited draft and show concise already-saved-versus-changed explanation. Do not automatically overwrite committed record under retry. User may reopen confirmed invoice and deliberately submit an ordinary revision edit; no silent rebase. Unknown state returns explicit retryable error, preserves pending intent, never claims success. If account/session changed, refuse stale callback and clear only session-local state; no cross-user reads/writes.
+- Keep auth checks begin/before/after remote await, not only UID at start. Handle cancelled coroutines/remote ambiguity properly. Do not log invoice payloads, credentials or raw personal data. Keep no new app files/permissions. C06 eventual real network/device check is still required.
+
+3. H1B — AUTHORITY AND EDITOR CONTINUITY (FIX SECOND)
+Proven source issue: FawateeriRepository.kt L195–240 marks prior verified invoice snapshot stale only for cached/pending parents, drops cold nonauthoritative emissions and does not mark prior state updating while hydrating a new parent revision. FawateeriViewModel.kt L74–124 projects mixed incoming streams and reports isStaleUpdating, but MainActivity.kt L190–245 ignores flag and renders same dashboard as fresh. Loading/Error branches replace shell and unmount InvoiceEditorScreen, which holds unsaved rows/metadata with rememberSaveable scoped to editor composition (L155–198). Direct editor tests alone do not cover actual shell removal. Incomes/profile SDK flows L163–188/L418–441 currently do not propagate metadata; the combined projection cannot be called fresh when profile/income coverage is unconfirmed. UID-based Activity ViewModel key at MainActivity L123–154 can survive signout/relogin of same UID and reuse stale state. These are the same sync/draft correctness boundary; no unrelated architecture change.
+Binding behavior:
+- One explicit session-scoped coverage state for actual dashboard dependency streams (invoice parents/children, income records, relevant profile period): initial pending/unconfirmed, confirmed complete, refreshing/stale with last complete verified snapshot, recoverable error. Preserve single UID-scoped parent listener, four-query bound, revision cache, legacy read support and exact assembler. Observe MetadataChanges.INCLUDE where needed; do not promote local cache, pending writes, partial parent/child coverage or profile/income errors to confirmed. Verified server empty is valid empty; cold offline/no confirmed data must show loading/unavailable with visible retry/sign out, NEVER zero balance/empty invoice history presented as truth; no endless spinner with no escape. Prior confirmed data may be displayed only explicitly marked stale/updating with last confirmed values; don't combine old invoice data with newly pending income/profiles or apply filters to incomplete data as if current. Preserve latest user filter/period intent for recomputation when fresh confirmed coverage returns. Do not silently choose MONTHLY on profile failure (explicit server-confirmed absent profile/initialized default is different). No live production data.
+- When a refreshed parent snapshot starts child hydration, publish explicit refreshing/coverage incomplete state before stale data could be interpreted as current; bounded query and retry unchanged (max4; 2 retries). Only complete matching authoritative parent/rows and confirmed incomes/profile release Fresh. Protect against old hydrate completions after superseded snapshot, cancellation, sign out, same UID re-signin or auth switch. If a fresh parent snapshot is denied/corrupt or incomplete at terminal retry, surface error, don't omit invalid records or show misleading partial totals. Verified cache keys continue UID/invoice/revision inside authenticated session; clear on session termination and retry, prevent stale callback/cache insertion from cancelled generation; never show old account data to another. Session must be scoped to actual auth lifecycle, not merely UID re-used after logout. Use an actual lifecycle-owned session/VM disposal or explicit invalidation and cancellation guard, preserve normal activity lifecycle behavior without leaking stores/jobs. Account logout does not permit old callbacks to navigate or new accounts to see old drafts. Do not change GoogleAuthHelper/auth provider architecture. If implementation needs additional files/dependencies, stop for approval.
+- Render explicit compact Arabic status indication when data is stale/refreshing (e.g. "آخر بيانات مؤكدة • جارٍ المزامنة" / "تعذر التحديث"). Use existing theme/typography/status or minimal compatible status area, safe insets, no redesign, no frames or permanent new controls. Fresh confirmed Home/Analytics must remain visually identical to approved original; no fake percentages or zero totals. Do not show authoritative analytics for unknown coverage; hold last verified snapshot with explicit stale state or suppress numbers until complete. Provide Retry and Sign Out pathways as applicable; error cannot erase user work. Visible signal in actual MainActivity shell required, not only a boolean or hidden semantics. Protect all existing Home/Analytics/Income layout files and string resources; status message from shell VM text or existing resources, only minimum necessary UI wiring. 
+- Keep actual invoice editor mounted with the same editorSessionKey, captured base revision/ID and dirty fields across Loading/Error/stale/update/retry; hoist durable in-session draft state or structurally separate active editor route from dashboard coverage branch / use appropriate SaveableStateHolder keyed per editor session. Do not reconstruct editor from current snapshot on retry. Preserve all visible rows, stable row IDs, quantity/unit price/category, currency, notes, receipt URI/flag, date, legacy acknowledgment, validation/error context as practical, selection/focus and scroll where feasible. No blank create when remote invoice disappears. Show sync/error info without replacing dirty editor. Preserve explicit close/back behavior, same pending create identity; no navigation success from stale callback. Disallow conflicting duplicate mutation while save/delete unresolved; do not drop draft on failed/incomplete/ambiguous save; permit user retry safely, no forced silent discard. Any needed explicit discard/conflict decision must be clear. No new persistence engine, no cloud draft writes, not a process-death draft guarantee. Keep original font, 30-row editor, categories including CLOTHING_SHOES, auto date, quantity/unit price, compact currency switch, layout/style and existing navigation unchanged in confirmed states.
+- Tests must exercise real root authenticated shell with injectable state/VM seam in the SAME existing production composable route plus real editor (not a new parallel fake screen or test-only flag on release). Expose internal composable seam as necessary only inside MainActivity.kt, avoid Firebase calls in Compose unit test; production still uses same composable and real repo. Do not claim authentication UI route was real emulator when using synthetic test state. Keep actual C06 SDK test protected.
+
+4. VERIFICATION SEQUENCE (reuse H3-B successful rules evidence)
+Run only necessary tests and one final JVM regression gate. H1A deterministic repository test FIRST before broader implementation/gates. Existing test C02 currently retries exact same payload only; extend in existing InvoiceRepositoryContractTest.kt with a separate regression method named h1PendingCreateReconcilesExactIntentOnly. 
+A01 actual repo + VM + existing FakeInvoiceDataSource: simulate commit applied then ambiguous exception, first result no callback, one parent/N children; exact replay returns same id one callback, zero extra batch; change names or ordered lines/category with same count and amount (e.g. [bread 20, milk 30] vs [different 20, different 30]), same-price quantity/unit changes, changed receipt flag/URI or notes with identical rows and aggregate, each must conflict and preserve draft, no success/callback/no new commit; verify exact persisted prior parent/children unchanged. Use separate synthetic pending IDs or reset fixture only within test. Confirm normalized identical values succeed (whitespace cleanup and null/omitted per canonical writer) and different submitted date/currency reject; invalid/foreign/partial/pending cache parent or child cannot return success. Auth switch, same UID signout/signin intermediate, stale pending callback cannot alter new session. Duplicate rapid save/delete and prior ambiguous/back navigation can't generate duplicate silently. Capture actual operations and callbacks rather than only static source assertions. Server-generated timestamp differences alone do not make intent mismatch. Do not simulate an innocent false positive by removing old assertions. If baseline failure is useful, run only new targeted red fixture once; after fix rerun exact method until PASS; no repeat H3-B rules/other tests while writing. Report actual results.
+B01 extend InvoiceRepositoryContractTest with h1DashboardCoverageAndSessionInvalidation: true server empty vs cold cache/absent profile/permission error, prior verified state then pending, reconnect, explicitly stale during bounded child hydration before new confirmed data, superseded generation and incoming income/profile metadata flags, no stale/new-income mixed authoritative projection, stale query/period does not masquerade as confirmed, auth switch incl same UID relogin cancellation and cache lifecycle, fresh coherent recovery. Reference actual flow/VM and existing injected seam. Test confirmed amount 40+80 and income200 -> remaining80 with no partial/zero/fake change on stale; old complete data stale label, refresh to new 90+40 => remaining70 only after complete. Maintain <=4 child requests and warm reuse; don't introduce per-invoice listener or query on filter.
+B02 in new AuthenticatedShellStateTest.kt use actual MainActivity's extracted production shell composable and real editor. Give complete state then stale and Loading/Error -> Retry -> Fresh while editing an existing and new invoice; assert visible indication/safe actions, dirty product row text/quantity/unit price/category/currency/notes/receipt/identity/auto date retained, original base revision unchanged, no navigation to Create from remote disappearance, successful save returns only on actual confirmed callback; error or conflict keeps draft. Stale dashboard must not render fresh-looking results or misleading partial totals; inspect visible semantics/status, not flag only. Check sign out/account switch clears private UI/draft and old success callback cannot navigate new session. Test explicit cold error retry/signout without perpetual spinner, portrait and normal RTL with no overlay obscuring editor controls. No need visual redesign, mock screenshot or fake dashboard.
+B03 existing InvoiceEditorScreenTest preserve all six previous cases; extend only narrowly if callback/state flow changes require verifying in-flight back, failed save preserves dirty input, conflict and no duplicate save. Don't remove tests or replace actual UI with toy.
+Run targeted as needed:
+ ./gradlew :app:testDebugUnitTest --tests 'com.example.data.InvoiceRepositoryContractTest.h1PendingCreateReconcilesExactIntentOnly' --console=plain
+ ./gradlew :app:testDebugUnitTest --tests 'com.example.data.InvoiceRepositoryContractTest.h1DashboardCoverageAndSessionInvalidation' --tests 'com.example.ui.AuthenticatedShellStateTest' --tests 'com.example.ui.InvoiceEditorScreenTest' --console=plain
+Then one final full :app:testDebugUnitTest --console=plain on exact final source state, preserve all previously 44 methods and include new tests. Count actual JUnit XML outcomes, no errors/skips/failures. Run :app:lintDebug once if new UI/source changes require lint verification; compare baseline 79 warnings and no new errors/fatals. No APK build, C06 instrumentation run, production app tests or release build here. Exact firestore.rules and both JS suites already passed 11/11 and unchanged; do not rerun emulators unless rule files changed (which is forbidden). No dependency updates, no disabling tests; if protected tests cannot pass due genuine behavior contradiction, stop with exact names/approval request. 
+Postflight: all 51 baseline hashes recorded; 43 protected raw hashes exact, 139 protected Git blobs byte-identical (147 minus 8 authorized existing), no deletions, at most one authorized new file, 55/55 Stitch assets unchanged (including correct Rubik fonts). Rule/test exact H3-A hashes 467ea08d061f5ea401a39d0aa112122dd810af338347459c320271b89166c33e and 777a2cc95947533484fa752922c7a97e0a85023eb11d94b787a83df8419d04e0; supplemental rules suite also unchanged. Platform input copies documented separately, no package/deploy. Verify exact final source state before report, no repeated successful tests unless invalidated by changes.
+
+5. C06 REMAINS PENDING; PREPARE ONLY A HANDOFF NOTE
+Do not run it in this H1 phase. Existing InvoiceV2EmulatorIntegrationTest.kt synthetic named FirebaseApp with demo-no-project and Auth/Firestore local guard is compiled only. For later phase C06, review missing explicit legacy upgrade and foreign CHILD read coverage (existing code only tests foreign parent despite comment), confirm full actual SDK path, no production credentials. Need both local Firebase Auth and named Firestore emulators on same host as disposable Android Virtual Device (Android guest host alias 10.0.2.2, real verified ports e.g. configured Firestore 8085 and Auth 9099 only if printed; not generic production/local guest loopback confusion). Explicitly verify effective SDK endpoint/settings and local rules loaded for named database after configuring test App; fail closed before any network if endpoint not correct. No Google sign-in, project credentials, live Firestore, or remote endpoint. Use existing Android emulator if authorized and available later; do not launch paid tests, no Firebase production deployment, no API keys. The old app cannot write under V2 rules and new app cannot write under old rules; paired cutover/rollback explicit owner approval remains mandatory. No new artifacts released as usable production builds.
+
+6. FINAL ENGLISH ARTIFACTS
+Deliver complete English Markdown report My-Bills-H3-B-H1-Execution-Report.md in AI Studio downloadable user-facing Artifacts (NOT just chat output, not repo). Include timestamp TRT, pin/actual environment, 51 raw and 147 Git preflight, all modified/new paths with final changed ranges and pre/post SHA/bytes, protected 43 raw/139 Git, 55 design assets and 0 scope drift, exact gate commands/JUnit XML method status/counts actual, lint if run, no APK or C06 run. Include exact red vs green retry case, persisted intended vs server-confirmed ordered rows/metadata, zero extra commit/conflict callback counts, visible shell stale/loading/error and retained draft evidence, bounded hydration/cache and session correctness, real vs simulated evidence, confirm no rule changes or Git/deployment. State unresolved limitations (process death and C06 real SDK pending, client-direct server constraints unchanged, paired cutover required). Attach test evidence if available without credentials. Stop H1 for owner review; no C06 execution, no release, no additional phase. If blocked report exact reason as English .md artifact.
+
+APPENDIX A — 51 RAW SHA-256 BASELINE ENTRIES
+Eight editable paths in §1; all other 43 protected. Verify sha256sum -c.
+477180476e17d5492a4a712f0c862a3794ff7fee66831f08aa0c76d2e41233ac  app/build.gradle.kts
+4af3e9fdae5e57fac0f73b03d35d5d571efae0f86da97174536818e99e8a9e27  app/src/main/AndroidManifest.xml
+58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd  app/src/main/assets/licenses/Material-Symbols-LICENSE.txt
+472cbe7c25441df63e9c7864b43eb3c0f4b3df950c66a76224e6cfe1eae843fb  app/src/main/assets/licenses/Rubik-OFL.txt
+a8847fb19881529a7fc068fd61e849e4e10525f882187a73e3fb3cdc23b61042  app/src/main/java/com/example/auth/GoogleAuthHelper.kt
+364774a4c9f3878538baf7a491eda272947dea4d3c834191d149ee46c1c81522  app/src/main/java/com/example/data/DashboardProjection.kt
+654430dfd2b2b8a5f3175af325a97aeb709c4ce1d73f5cb1e989b8a73923b5f8  app/src/main/java/com/example/data/FawateeriRepository.kt
+7cd6d391f3f0c872481844be6ff480d5a009806aea1da5bb66916dc397151d05  app/src/main/java/com/example/data/FirestoreErrorHandler.kt
+2dd7ac8a0dd3d7db204b3f668562067dd551f2d6ab1cd40eddc03033d021e774  app/src/main/java/com/example/data/Formatters.kt
+cba2194df8d7a638219f3e676e0195a70fc13a3547990e4d1996f5db7aa8d44a  app/src/main/java/com/example/data/InvoiceDraft.kt
+b9fc9ada9fe0ac453a46eca1094e2c1a9f3ac840b38acf0fef96306d0a1581ad  app/src/main/java/com/example/data/Models.kt
+9120f2e52f8a4d1938b9fdc709ceed224aa6678b8da80c29ac9c5a0cdfc2f841  app/src/main/java/com/example/MainActivity.kt
+36fcab1dbdb5f26700ff5d48bd0f41a29465a266d8467ce4095143ca6b65c101  app/src/main/java/com/example/ui/components/BalanceCarousel.kt
+f913b1fa76a3cca0e3f8ec8f32d30d7077169305962f1022a0e7a47fc64d4d14  app/src/main/java/com/example/ui/components/InvoiceComponents.kt
+603a5bb028d5e657e5cebec55f143eabdbd96322c9783b03cc47c368f2a7d8a2  app/src/main/java/com/example/ui/components/StitchIcons.kt
+c8ee8964f7b7ac246c4933f147190ab2dc5b3929857803d94f8187517accaa1d  app/src/main/java/com/example/ui/FawateeriViewModel.kt
+c0b1c6cec9354155e09fb5da44590b37e179226ff69100c9dd655b60a83a76ed  app/src/main/java/com/example/ui/screens/AnalyticsScreen.kt
+fe1546274400713e75b6840a80b6ac23d2fd7c8976773d2343f6c7d72d5259e1  app/src/main/java/com/example/ui/screens/AuthScreen.kt
+8f3797f7f8e89777025b5f9e1e44cef2a8dd80bb4a2987bc713ef4b1d3c8d2ea  app/src/main/java/com/example/ui/screens/HomeScreen.kt
+d934f8625ec8f7e7c8d4ccd03aa93f080cf8456c51520d873ea431cba56ac7b5  app/src/main/java/com/example/ui/screens/IncomeEntryScreen.kt
+6cde45cb3860063b3e58205bff0c4c7e882dd5620c39ae8dc4c7e7cd9582cf61  app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+d4b1659482992578680bab73b3ddd5eb5c40f3698fb5d175946a566b7b741c75  app/src/main/java/com/example/ui/theme/Color.kt
+0c73895c47a2f036c1afd486e430bad9cb7d69846d541b51fe77c5868b324798  app/src/main/java/com/example/ui/theme/Theme.kt
+e44a24725cfa44f98ff8328cf4ca2d3ce08e7131b70d16ecff0330870d2a22a0  app/src/main/java/com/example/ui/theme/Type.kt
+eb70395288eb1fe4abab5af7f46b7d3d463fff6215f264488c7508bcb36cbb7c  app/src/main/res/font/rubik_bold.ttf
+5a640dd2d794bde9ac35773d9d5333f93e55a98d2ddf33452d64fd7f5addb196  app/src/main/res/font/rubik_medium.ttf
+5011ff17eba3fe36ca8c37ca9e52753bcb85a84644574f6858b7ad3bf0cb2cad  app/src/main/res/font/rubik_semibold.ttf
+2e5d19fe1795e58d28da0b26bb77ee7020d67ff48e99b21cb82dc6c39908a9d9  app/src/main/res/font/rubik.ttf
+7425862ad55acb3449423d9ea28504e6eb3874a18d4c344967b9ad6b7c5275db  app/src/main/res/values/strings.xml
+36d40684b1c43492d6f8fca4fce5677a0717d769318c6240a301737deea6bc6c  app/src/test/java/com/example/data/DashboardProjectionTest.kt
+024fbb16cf9823f725bbc110f39a53ac79d291e832527d5e339c4fce8d40213a  app/src/test/java/com/example/data/InvoiceDraftTest.kt
+e9823d7a6ec7385131322253207cb1f5364991c8baa016855841f5b386a7150c  app/src/test/java/com/example/ui/AnalyticsScreenTest.kt
+dfdeb6ad267c483153fb2970f6c83bbba43116e9bc55bd0cc6c7e13f0eaa13be  app/src/test/java/com/example/ui/FawateeriHomeScreenTest.kt
+ba3ddbb346b3acf3464c1eb762ef76c7bf02243101211b4770c7401bd5cd6d4e  app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+6d80eb59c5546c5d46e3d50069fb4a45abcc6e825f095e801be7493d4f0c5e79  codemagic.yaml
+b37afafefae39622d2ea452084a58c96a5a7b034004e864ea54d1569bc9ef599  DESIGN_CONTRACT.md
+71a7d497bb9baa6d724ab10f05d8375631f2edef0b9e6d65eca22e35d91dca48  design/stitch/README.md
+d5c9a38c1bd08fe6364318b1d8f0e5562bfe6a1f08c021029539158327885688  design/stitch/SHA256SUMS
+ad2de3a08c7aa0b52ecd145c77f75d56fbfc38ca197fbf1a9bc5241955c79b05  firebase-blueprint.json
+cc3abaf2e06f193d40e45771aa1da036f3bab2f396350625653c6bab54b614e0  firebase.json
+467ea08d061f5ea401a39d0aa112122dd810af338347459c320271b89166c33e  firestore.rules
+777a2cc95947533484fa752922c7a97e0a85023eb11d94b787a83df8419d04e0  firestore.test.js
+18b622cd99b207e60c1289b3884e906a0e038c700cde9fa089047cea72bf50b6  gradle/libs.versions.toml
+0107d3dcafe004c687243cc83d43c9189258d7846c18c3ce6bdbbc92c5cc93ff  app/src/androidTest/java/com/example/InvoiceV2EmulatorIntegrationTest.kt
+7a44f7c6301336101306ab8a3ea6e6414361f15c66b35fd555c1d99a57d9d22e  app/src/main/java/com/example/data/InvoiceDataSource.kt
+f18ba8402d1b0913d3d830c13f360f0987ba187a1d902462afa1d07bd72ba2ee  app/src/main/java/com/example/data/InvoiceV2Codec.kt
+3196bccc96c73d019b8c69c2ed723006be5969d82c0f08b122849417225ea463  app/src/test/java/com/example/data/InvoiceRepositoryContractTest.kt
+97c59e9bb425a67aa9beef65ec117bd69a6c4ce674425af7cd39a219382bf5e3  app/src/test/java/com/example/data/InvoiceV2CodecTest.kt
+9de3a8cb7deb7e349490e83546534a28fa7f9bab6d06570566e9a3c0c66bf17f  firestore.h3b.test.js
+3968be349da0fc1beee6e55d25218f356a5f012e23a70bb441c1f60729323309  public/assets/aistudio/My-Bills-H3-A-Artifact-Recovery_3968be34.txt
+b522ea18581dc5b6799afdb2eadae1b845b7efe3c0a70c67bd202192959c7bdf  public/assets/aistudio/My-Bills-H3-B-Execution-v1.0_b522ea18.txt
+
+APPENDIX B — COMPLETE 147 PINNED GIT BLOB IDENTITIES
+Tab-separated Git blob SHA-1, byte count, path. Verify exact byte length and hashlib.sha1(b"blob "+str(len(raw)).encode("ascii")+b"\0"+raw).hexdigest(), including binary design assets. Diff pre/post; all 139 non-edited tracked files protected.
+8609a88b1c3a806fd8a82a9d119b7f40d6fe0cba	388	.env.example
+444abe217a4cb4b914e28d35b571d92ba4de9f4e	283	.gitignore
+070be4812b1e479f9f1441b88085e4aa53341351	6181	DESIGN_CONTRACT.md
+796b96d1c402326528b4ba3c12ee9d92d0e212e9	7	app/.gitignore
+66519208a888ec1e8e8706478d257b270724df22	5284	app/build.gradle.kts
+f1b424510da51fd82143bc74a0a801ae5a1e2fcd	751	app/proguard-rules.pro
+5e4660ceb7b7bfb2039aa32b62265ec955b4d63c	643	app/src/androidTest/java/com/example/ExampleInstrumentedTest.kt
+3a64e697bcb64cf9ae5f03a3e1e4944e84ca1200	12709	app/src/androidTest/java/com/example/InvoiceV2EmulatorIntegrationTest.kt
+f4e5c654c1191d26b7a90a2dd9834944296b1d5f	1077	app/src/main/AndroidManifest.xml
+7a4a3ea2424c09fbe48d455aed1eaa94d9124835	11357	app/src/main/assets/licenses/Material-Symbols-LICENSE.txt
+03af63b533942ef3bb9919f81138fde8824d4554	4384	app/src/main/assets/licenses/Rubik-OFL.txt
+8a44d404ad5b176231006dfa91122f4d2b77b955	22708	app/src/main/java/com/example/MainActivity.kt
+f0dc02d7b28a70079c073e86bac11b0cc1fc0e2c	5836	app/src/main/java/com/example/auth/GoogleAuthHelper.kt
+a8ed6c2205dd5c535df6d06c9d4e9975215acdea	27464	app/src/main/java/com/example/data/DashboardProjection.kt
+458bb103aa27f4c9deef2db98b5cd30f9ccaa2df	45562	app/src/main/java/com/example/data/FawateeriRepository.kt
+5543be9096c7d6a02e08b9de7724df2a788976bc	1728	app/src/main/java/com/example/data/FirestoreErrorHandler.kt
+a806dadf2702d3e65f1c65f002dfb92a40f663be	7504	app/src/main/java/com/example/data/Formatters.kt
+965dabc23f7d235f451ddc9bf059c863a745884a	8222	app/src/main/java/com/example/data/InvoiceDataSource.kt
+88c268cf60dbe1169e17d1f0f931f5f99cfaed50	33565	app/src/main/java/com/example/data/InvoiceDraft.kt
+1556384bc96c3aceb07d4772424b7d53a2a42307	41093	app/src/main/java/com/example/data/InvoiceV2Codec.kt
+c1ea94a1cd36da042503283d6ac0ecf4e16e9631	8168	app/src/main/java/com/example/data/Models.kt
+4ef517d415ac03db86f5fea6a5aa459f345cf9b6	12644	app/src/main/java/com/example/ui/FawateeriViewModel.kt
+740802a92b0b025d8b5ae3778a592a446bf78673	33457	app/src/main/java/com/example/ui/components/BalanceCarousel.kt
+f35ed889bcf5a36d91ea04f8f0d4f98b14da0372	12807	app/src/main/java/com/example/ui/components/InvoiceComponents.kt
+cf59542e89b9b258cad9ced68fd1d3b2a1c784ac	11034	app/src/main/java/com/example/ui/components/StitchIcons.kt
+0433fd98344765d96eaab00c3d66397106922ec1	44450	app/src/main/java/com/example/ui/screens/AnalyticsScreen.kt
+add94a2137c94d1a8ba6c5c29c163d8ad8628a92	10696	app/src/main/java/com/example/ui/screens/AuthScreen.kt
+6fcb9d6bee589eb6e59bd98afcdeac40bbcb3f63	19121	app/src/main/java/com/example/ui/screens/HomeScreen.kt
+a34cbabea49d189d67515283fe7360624da3beed	27239	app/src/main/java/com/example/ui/screens/IncomeEntryScreen.kt
+0a19acb73a31b538aec5de08a5fd627e6f053708	63679	app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+06086610fe52ac6b46baffdb7b9c77f0074ac61f	889	app/src/main/java/com/example/ui/theme/Color.kt
+331a7a07439948eb904ddf2ee58c916a5fd09c5e	3028	app/src/main/java/com/example/ui/theme/Theme.kt
+128eed69cdad3c4e7ea9b12e5a0fe2d199e4e3fc	4651	app/src/main/java/com/example/ui/theme/Type.kt
+ed63388641a909c8f4cc0af5326ae2f5fed2d2c9	328006	app/src/main/res/drawable/fawateeri_app_icon_1798194128953.jpg
+a4f0691e2590243e42aa608d265265a249cbad21	183	app/src/main/res/drawable/ic_launcher_background.xml
+d3093114a4f0ff7574eaa416b7f04a150c1eb9d5	300	app/src/main/res/drawable/ic_launcher_foreground.xml
+f6d7b744068e207fbd050763e9146af392c8d02b	212204	app/src/main/res/font/rubik.ttf
+d070268210b4d9be2aedcc3141937ca02d0b343e	212244	app/src/main/res/font/rubik_bold.ttf
+7022d0673a75da66e1a24cd3c8326d543bfb5763	212120	app/src/main/res/font/rubik_medium.ttf
+31e8082c40a72607b8bd8f9965d666019830a2a3	212148	app/src/main/res/font/rubik_semibold.ttf
+b3e26b4c60c27edeec7775191674317dd7a9f652	344	app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+b3e26b4c60c27edeec7775191674317dd7a9f652	344	app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+768d2a103ba1ce7319b87e23d3c3aeef30c55719	11435	app/src/main/res/mipmap-hdpi/ic_launcher.png
+0f9f4f3cb33c91a91ecd1d6f1093073c651fe1a5	11813	app/src/main/res/mipmap-hdpi/ic_launcher_round.png
+e865b4f3f2dcaa26ec5189bfff065682dbe10c17	9521	app/src/main/res/mipmap-mdpi/ic_launcher.png
+6dbb960deb6b63047f92f608079ffe7754df0e7f	9773	app/src/main/res/mipmap-mdpi/ic_launcher_round.png
+80ab2de15421875d4d82430e82a7a4939332518f	13519	app/src/main/res/mipmap-xhdpi/ic_launcher.png
+48af555b625b6d0a7dedc6af3754d288b4add5e3	14042	app/src/main/res/mipmap-xhdpi/ic_launcher_round.png
+aec4c058b2b1bfc69a8814171cf28bc6ed4c8cb3	21008	app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+895ba586a26dd419a71d919b0a253cb7603ed1f6	21168	app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
+e0bcdb02c1a4702b6cfeae9737445cf6f8b49fdc	32394	app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+06aa0a218664ba764a27daed9f3564f1b3684fe9	31576	app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+ca1931bca99e3b8a4c753ae1a1c41428e5622484	379	app/src/main/res/values/colors.xml
+24fae333b7189e65f8937a7985f001811f158430	205	app/src/main/res/values/firebase_applet_config.xml
+90c857660483d1509e49bcfc4cd01346660bc7b4	10630	app/src/main/res/values/strings.xml
+839cd4876f53e1e53fcc6ee891394bf3915ef573	155	app/src/main/res/values/themes.xml
+90529f8308df85b28292e3fbe783198efe9f8dfc	479	app/src/main/res/xml/backup_rules.xml
+0c4f95cab912665e8bfd0f0856471908c4d10d5b	552	app/src/main/res/xml/data_extraction_rules.xml
+72d6abd4d8a115be0504bf9ba5bd7354a3bcabbc	614	app/src/test/java/com/example/ExampleRobolectricTest.kt
+e8edd2c5ce97e52b2aec4264020ba783c24e451d	325	app/src/test/java/com/example/ExampleUnitTest.kt
+32dc16b86c9e94c50cde6acc8a07f9c758e7f3e2	33807	app/src/test/java/com/example/data/DashboardProjectionTest.kt
+1f6f698703bfd72e730450a98d602594ebc41a6a	20090	app/src/test/java/com/example/data/InvoiceDraftTest.kt
+5dc40890e2814d0eddf4c2268a9b82844caac9de	36679	app/src/test/java/com/example/data/InvoiceRepositoryContractTest.kt
+58131b89e160f423106d90d02dc20c32747dc10c	18789	app/src/test/java/com/example/data/InvoiceV2CodecTest.kt
+308f7b90fc20411be65ea9087e314952905656e7	9962	app/src/test/java/com/example/ui/AnalyticsScreenTest.kt
+e566129e38938205fe0d049563cc5a0f4b6e18bf	10959	app/src/test/java/com/example/ui/FawateeriHomeScreenTest.kt
+de8d84ce9057f0648b8cf44971e98b95aafd6951	19266	app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+5a5bd332018f42276a65b34fd30daca666017c7f	102	app/src/test/resources/robolectric.properties
+a0be215ded5e16d0df2d57ded20f8f2fbec65583	361	build.gradle.kts
+7a2551ce67ced0d19eda39cde62dd69c539d1b5d	33517	codemagic.yaml
+b18d76f865fa0ba1eaecf9111eeceafcac966edf	40160	design/___________Home.html
+181b99e47274452b796644420beb157ed25f3a99	86	design/prompt.txt
+1aa2a4adc644442fcd5ca61e08e5735e0fd6985c	7797	design/stitch/README.md
+848ab61723469530750ce1450be5f03815b2a56e	6028	design/stitch/SHA256SUMS
+5cfae3e8355a3877713efcf10c0cf0d9f5f7ce92	9103	design/stitch/design_system.md
+2ad6ac8f33447102519c86577de2d01d8c4509bf	1310	design/stitch/fonts/rubik/METADATA.pb
+03af63b533942ef3bb9919f81138fde8824d4554	4384	design/stitch/fonts/rubik/OFL.txt
+d070268210b4d9be2aedcc3141937ca02d0b343e	212244	design/stitch/fonts/rubik/Rubik-Bold.ttf
+7022d0673a75da66e1a24cd3c8326d543bfb5763	212120	design/stitch/fonts/rubik/Rubik-Medium.ttf
+f6d7b744068e207fbd050763e9146af392c8d02b	212204	design/stitch/fonts/rubik/Rubik-Regular.ttf
+31e8082c40a72607b8bd8f9965d666019830a2a3	212148	design/stitch/fonts/rubik/Rubik-SemiBold.ttf
+a59aeb632df494345a542697c357f608875481b0	359804	design/stitch/fonts/rubik/Rubik[wght].ttf
+686ac8596dabe76fd89bb02371302fc456599e68	728	design/stitch/fonts/rubik/upstream_info.md
+7a4a3ea2424c09fbe48d455aed1eaa94d9124835	11357	design/stitch/icons/material-symbols-rounded/LICENSE.txt
+1cc5bf2da61ced6db63f45346b807b0cc7d6c4f4	335	design/stitch/icons/material-symbols-rounded/add_24px.svg
+a5c0dc24068e2621a07d4823f86b884b8f2059a4	767	design/stitch/icons/material-symbols-rounded/add_a_photo_24px.svg
+9c7e26e02b239bef29593e73a89f3805e3398c63	330	design/stitch/icons/material-symbols-rounded/arrow_forward_24px.svg
+bc4f6bb44933557ac2ca58e55f311930bce68218	458	design/stitch/icons/material-symbols-rounded/bar_chart_24px.svg
+4784b61a2a395fede311dc711147a7855bb1304f	281	design/stitch/icons/material-symbols-rounded/battery_full_24px.svg
+72dcdd2a19f060394b691bcd1cee217bf2b6f04b	335	design/stitch/icons/material-symbols-rounded/bolt_24px.svg
+4d6bc8047414da53620f403d1875f75617b2dbc6	627	design/stitch/icons/material-symbols-rounded/category_24px.svg
+f23d34a7e80b1a4ed28c5c921594c48855de5124	254	design/stitch/icons/material-symbols-rounded/check_24px.svg
+fa86f2ef9f9ec0658e9fef410885eb24a9da839a	526	design/stitch/icons/material-symbols-rounded/check_circle_24px.svg
+5f4bcd7b7baf2465c5be066b338044207895c001	464	design/stitch/icons/material-symbols-rounded/checkroom_24px.svg
+8dfbd2b1d29dc6a2f558e80421cc5aa519ef603d	555	design/stitch/icons/material-symbols-rounded/cleaning_services_24px.svg
+39564340841c09e98c1c21526c42060630dca231	331	design/stitch/icons/material-symbols-rounded/close_24px.svg
+ee5fdf3c4b345775d5fcb8be5192455a45fde211	726	design/stitch/icons/material-symbols-rounded/directions_bus_24px.svg
+13835e4bb1f35ceb321a156b90741d22d9d69034	376	design/stitch/icons/material-symbols-rounded/edit_24px.svg
+cbbbb54b1cb7aa9a5c293acb75faf8d9b36be8f2	261	design/stitch/icons/material-symbols-rounded/expand_less_24px.svg
+7915770846ebaa2a2667059535a96c18383dc83e	261	design/stitch/icons/material-symbols-rounded/expand_more_24px.svg
+4907ad69144a66dc81ae591d983d999579dcf5e8	571	design/stitch/icons/material-symbols-rounded/medical_services_24px.svg
+649b500f090594e3c86e269a2532c66afdc5d7d8	522	design/stitch/icons/material-symbols-rounded/photo_camera_24px.svg
+86e99d2b4b0eda0396cea24aba6337ce268870a7	991	design/stitch/icons/material-symbols-rounded/receipt_long_24px.svg
+f38d2aa0f83adb0b42ffd7df14be8135b8b2d3ce	387	design/stitch/icons/material-symbols-rounded/search_24px.svg
+01e014d635c0b53b84012dd0beab44260898cbcb	441	design/stitch/icons/material-symbols-rounded/shopping_basket_24px.svg
+f7ee340ffcccd7fe1a3b28ea6398a747312c0391	435	design/stitch/icons/material-symbols-rounded/signal_cellular_alt_24px.svg
+0902a39b7dca4d95cc3340361b7230f5be5fcbab	547	design/stitch/icons/material-symbols-rounded/swap_vert_24px.svg
+a0cace8cbcf5961f910c145e2d59061985ff7ed2	558	design/stitch/icons/material-symbols-rounded/wifi_24px.svg
+71ea477c6129b8ddf1dfe0d6ebb17f77b8d9f8bb	519939	design/stitch/inspiration/reference-01/screen.png
+d3a9ea2e9451122543cbfcf7f17411cd5c540e71	161251	design/stitch/inspiration/reference-02/screen.png
+b7d96bcccfa32953d1cbd15ca73bd64b4441993f	38444	design/stitch/screens/analytics-monthly/code.html
+bd7c19b307bbf01e6314687442fad41b9a612ebb	60240	design/stitch/screens/analytics-monthly/screen.png
+43661096c0335b66577ece4140baa6965849052a	38604	design/stitch/screens/analytics-spending-trend/code.html
+fdca66c9ab69558f666fe29ccc396379cb19f715	58543	design/stitch/screens/analytics-spending-trend/screen.png
+1d89ab49e0c142a2f722ffda875d0b90f9e468e8	26988	design/stitch/screens/analytics-weekly/code.html
+0ab6d31418e2a3915d73d423dc1f03393a567dea	24036	design/stitch/screens/analytics-weekly/screen.png
+d17e2d76f82fa6b1a35bb9983e7c664809677c7d	40136	design/stitch/screens/home/code.html
+f3c831fc9ae86d28454bc283f7516bba466b7b6c	76639	design/stitch/screens/home/screen.png
+06ad424640cdd2a8250bad8efbc97b36818071e5	16196	design/stitch/screens/income-entry/code.html
+b41548f23672a77afb9348319f8cfa5127f17f5e	28304	design/stitch/screens/income-entry/screen.png
+1e0ea1a6aa5ea96a47d6fa5a33a5c1a2fad5ca6b	40222	design/stitch/screens/income-history/code.html
+01cf48e5597c1acaab59f8f58741334ecfb1bf8d	76660	design/stitch/screens/income-history/screen.png
+709a3a5026f90f96d16204e406ae7334c45638d3	20066	design/stitch/screens/invoice-editor-category-selection/code.html
+d474b223565ebeacc4d1bbedbc0e826424157e90	48909	design/stitch/screens/invoice-editor-category-selection/screen.png
+1d329644750a2e5c99f8c6aa9eb621e96b290def	38137	design/stitch/screens/invoice-editor-collapsed/code.html
+a9e22733b3c9de71617009bbbf0700ccd371c177	41542	design/stitch/screens/invoice-editor-collapsed/screen.png
+718945a68074de5a384642da39320ebb5a57ed11	39671	design/stitch/screens/invoice-editor-expanded-analysis/code.html
+8658335bfc3cfc7aba61718d1794d1651780f5af	51871	design/stitch/screens/invoice-editor-expanded-analysis/screen.png
+3ce1d6461fcf15d3dd790b097301027a5049db9e	9864	firebase-blueprint.json
+ffd3055e6891f202b7fe453e7c905173f8e50949	281	firebase.json
+af20ea0112ab3b48acd6ef8e7bb8dc9bcf4745b4	32952	firestore.h3b.test.js
+94a32bd0faf635ea6810c4886fd8d0061a20600d	17685	firestore.rules
+247150b2c6bf72aab765025e796c43461b3293cb	65129	firestore.test.js
+bf26ee594cd72b1b12305714ccc42eed92e58f73	1546	gradle.properties
+d1f3b3445395bf86ea41dec5e119fddf1270ff4f	6979	gradle/libs.versions.toml
+61285a659d17295f1de7c53e24fdf13ad755c379	46175	gradle/wrapper/gradle-wrapper.jar
+37f78a6af8379e9ac907b8527c9c68807bf42d20	252	gradle/wrapper/gradle-wrapper.properties
+adff685a0348c64b2b64f0b302f1f82b28eeaaea	8618	gradlew
+e509b2dd8fe5579a5954a2c28633ad914cd1c225	2896	gradlew.bat
+5a0a7fa64189fe2cb933b588706f379da4097c9b	326	metadata.json
+ed19f81df9b05ff5e4ef8588a410ad90fbeb495a	4624	public/assets/aistudio/My-Bills-Codemagic-Firebase-Preflight-H1-v1.0_6d188a62.txt
+cfecd8d4b0499e08d3fbcf7f84d391403fbb7335	16290	public/assets/aistudio/My-Bills-Firestore-H2-Execution-v1.0_075099d6.txt
+6ed4f84133072a51bac599636305e0b8c40377c0	21587	public/assets/aistudio/My-Bills-H3-A-Architecture-Feasibility-v1.0_bfc6d552.txt
+a2ece451baf1b63ad5b0dc47c6c9116a8bcb1a7c	1627	public/assets/aistudio/My-Bills-H3-A-Artifact-Recovery_3968be34.txt
+75c8c816b2b0fd345389a857a2faac6c1d24d4d5	46669	public/assets/aistudio/My-Bills-H3-B-Execution-v1.0_b522ea18.txt
+9ba7d939dafb2820a0e8bb9205cf1afbf23b6a92	29036	public/assets/aistudio/My-Bills-Original-Design-Implementation-v1.0_aa79936c.txt
+117bf5083d9366c5d1348a6273150ae037ce8704	549	settings.gradle.kts
+
+END OF CONTRACT

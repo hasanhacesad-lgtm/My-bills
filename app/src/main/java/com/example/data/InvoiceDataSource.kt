@@ -26,6 +26,17 @@ data class RawCollectionSnapshot(
     val hasPendingWrites: Boolean,
 )
 
+/**
+ * Authoritative single-document lookup result preserving Firestore snapshot metadata
+ * even when the document does not exist (non-existence with local cache/pending overlay
+ * must never be treated as server-confirmed absence).
+ */
+data class RawDocumentLookupResult(
+    val document: RawDocument?,
+    val isFromCache: Boolean = false,
+    val hasPendingWrites: Boolean = false,
+)
+
 sealed interface InvoiceBatchOp {
     data class SetParent(
         val invoiceId: String,
@@ -59,6 +70,19 @@ interface InvoiceDataSource {
         invoiceId: String,
         fromServer: Boolean = true,
     ): RawDocument?
+
+    suspend fun getInvoiceParentResult(
+        uid: String,
+        invoiceId: String,
+        fromServer: Boolean = true,
+    ): RawDocumentLookupResult {
+        val doc = getInvoiceParent(uid, invoiceId, fromServer)
+        return RawDocumentLookupResult(
+            document = doc,
+            isFromCache = doc?.isFromCache ?: false,
+            hasPendingWrites = doc?.hasPendingWrites ?: false,
+        )
+    }
 
     suspend fun getInvoiceLineItems(
         uid: String,
@@ -133,15 +157,33 @@ class FirestoreInvoiceDataSource(
         uid: String,
         invoiceId: String,
         fromServer: Boolean,
-    ): RawDocument? {
+    ): RawDocument? = getInvoiceParentResult(uid, invoiceId, fromServer).document
+
+    override suspend fun getInvoiceParentResult(
+        uid: String,
+        invoiceId: String,
+        fromServer: Boolean,
+    ): RawDocumentLookupResult {
         val source = if (fromServer) Source.SERVER else Source.DEFAULT
         val doc = invoiceDocument(uid, invoiceId).get(source).await()
-        if (!doc.exists()) return null
-        return RawDocument(
-            id = doc.id,
-            data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.NONE).orEmpty(),
-            isFromCache = doc.metadata.isFromCache,
-            hasPendingWrites = doc.metadata.hasPendingWrites(),
+        val fromCache = doc.metadata.isFromCache
+        val pendingWrites = doc.metadata.hasPendingWrites()
+        if (!doc.exists()) {
+            return RawDocumentLookupResult(
+                document = null,
+                isFromCache = fromCache,
+                hasPendingWrites = pendingWrites,
+            )
+        }
+        return RawDocumentLookupResult(
+            document = RawDocument(
+                id = doc.id,
+                data = doc.getData(DocumentSnapshot.ServerTimestampBehavior.NONE).orEmpty(),
+                isFromCache = fromCache,
+                hasPendingWrites = pendingWrites,
+            ),
+            isFromCache = fromCache,
+            hasPendingWrites = pendingWrites,
         )
     }
 

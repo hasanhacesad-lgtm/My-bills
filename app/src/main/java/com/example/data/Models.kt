@@ -79,6 +79,16 @@ data class InvoiceEditBase(
 )
 
 /**
+ * Explicit session-scoped freshness and coverage state for dashboard Firestore streams.
+ * Never promotes cold cache, local pending writes, or partial hydration to CONFIRMED.
+ */
+enum class StreamCoverageState {
+    PENDING_INITIAL,
+    CONFIRMED,
+    REFRESHING_STALE,
+}
+
+/**
  * Explicit coverage & freshness metadata for invoice stream emissions.
  * Never presents cold cache, pending local writes, or partial hydration as authoritative.
  */
@@ -87,9 +97,82 @@ data class InvoiceObservation(
     val isServerConfirmed: Boolean = true,
     val isStaleUpdating: Boolean = false,
     val coverageComplete: Boolean = true,
+    val coverageState: StreamCoverageState = when {
+        isServerConfirmed && coverageComplete && !isStaleUpdating -> StreamCoverageState.CONFIRMED
+        isStaleUpdating -> StreamCoverageState.REFRESHING_STALE
+        else -> StreamCoverageState.PENDING_INITIAL
+    },
+)
+
+/**
+ * Explicit coverage metadata for the incomes collection stream.
+ */
+data class IncomeObservation(
+    val incomes: List<IncomeRecord>,
+    val coverageState: StreamCoverageState = StreamCoverageState.CONFIRMED,
+)
+
+/**
+ * Explicit coverage metadata for the user profile document stream.
+ * Distinguishes server-confirmed absent profile (profile == null, CONFIRMED)
+ * from unconfirmed cold cache or pending local writes.
+ */
+data class ProfileObservation(
+    val profile: UserProfile?,
+    val coverageState: StreamCoverageState = StreamCoverageState.CONFIRMED,
+)
+
+/**
+ * Transient normalized ordered line item intent captured for exact pending-create reconciliation.
+ * Never persisted to Firestore.
+ */
+data class NormalizedLineIntent(
+    val slot: Int,
+    val name: String,
+    val category: InvoiceCategory,
+    val quantity: Int,
+    val unitPriceMinor: Long,
+    val lineTotalMinor: Long,
+)
+
+/**
+ * Transient normalized create intent matching canonical V2 parent + ordered child writer semantics
+ * (excluding server-generated timestamps). Used exclusively for exact retry reconciliation.
+ */
+data class NormalizedInvoiceCreateIntent(
+    val invoiceDateMs: Long,
+    val currencyCode: InvoiceCurrencyCode,
+    val customCurrencyLabel: String?,
+    val hasReceiptPhoto: Boolean,
+    val receiptPhotoUri: String?,
+    val notes: String?,
+    val amountMinor: Long,
+    val lineItems: List<NormalizedLineIntent>,
+)
+
+enum class PendingCreateStatus {
+    IN_FLIGHT,
+    AMBIGUOUS,
+    CONFLICT_CONFIRMED,
+}
+
+/**
+ * Session-local pending create operation identity & immutable submitted intent.
+ * Preserved across ambiguous failures and Back/reopen within the same authenticated session
+ * until exact confirmed replay/ack or explicit safe user resolution after confirmed conflict.
+ */
+data class PendingCreateOperation(
+    val pendingInvoiceId: String,
+    val submittedIntent: NormalizedInvoiceCreateIntent,
+    val status: PendingCreateStatus,
 )
 
 class InvoiceConflictException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+class InvoiceAuthoritativeReadException(
     message: String,
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)

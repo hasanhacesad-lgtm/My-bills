@@ -6,17 +6,27 @@ import com.example.data.CyclePeriod
 import com.example.data.DashboardData
 import com.example.data.DashboardProjection
 import com.example.data.FawateeriRepository
+import com.example.data.IncomeRecord
+import com.example.data.Invoice
 import com.example.data.InvoiceArithmeticOverflowException
+import com.example.data.InvoiceAuthoritativeReadException
 import com.example.data.InvoiceCategory
 import com.example.data.InvoiceConflictException
 import com.example.data.InvoiceCurrencyCode
 import com.example.data.InvoiceDataIntegrityException
+import com.example.data.InvoiceDraftLogic
 import com.example.data.InvoiceEditBase
 import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceSortOrder
+import com.example.data.InvoiceV2Codec
+import com.example.data.PendingCreateOperation
+import com.example.data.PendingCreateStatus
+import com.example.data.StreamCoverageState
+import com.example.data.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,6 +40,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface FawateeriUiState {
     data object Loading : FawateeriUiState
@@ -37,7 +48,12 @@ sealed interface FawateeriUiState {
     data class Success(
         val data: DashboardData,
         val isStaleUpdating: Boolean = false,
+        val syncStatusMessage: String? = if (isStaleUpdating) DEFAULT_STALE_SYNC_MESSAGE else null,
     ) : FawateeriUiState
+
+    companion object {
+        const val DEFAULT_STALE_SYNC_MESSAGE = "آخر بيانات مؤكدة • جارٍ المزامنة"
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -62,28 +78,49 @@ class FawateeriViewModel(
 
     private val _retryTrigger = MutableStateFlow(0)
 
+    private val sessionActive = AtomicBoolean(true)
+    private val pendingCreateLock = Any()
     @Volatile
-    private var pendingCreateInvoiceId: String? = null
+    private var pendingCreateOperation: PendingCreateOperation? = null
+
+    private val _pendingCreateConflict = MutableStateFlow<String?>(null)
+    val pendingCreateConflict: StateFlow<String?> = _pendingCreateConflict.asStateFlow()
 
     init {
         viewModelScope.launch {
-            repository.ensureWorkspaceInitialized(currentUserId)
+            if (isSessionStillAuthoritative()) {
+                repository.ensureWorkspaceInitialized(currentUserId)
+            }
         }
     }
 
-    private fun observeSessionData(): kotlinx.coroutines.flow.Flow<FawateeriUiState> {
-        val profileFlow = repository.observeUserProfile(currentUserId)
-            .catch { error ->
-                unwrapOrThrowCancellation(error)
-                emit(null)
-            }
+    private fun isSessionStillAuthoritative(): Boolean =
+        sessionActive.get() && repository.isCurrentUser(currentUserId)
 
+    fun invalidateSession() {
+        if (sessionActive.compareAndSet(true, false)) {
+            synchronized(pendingCreateLock) {
+                pendingCreateOperation = null
+            }
+            _pendingCreateConflict.value = null
+            repository.clearSessionCache()
+            viewModelScope.coroutineContext.cancelChildren()
+        }
+    }
+
+    private data class VerifiedDashboardInputs(
+        val invoices: List<Invoice>,
+        val incomes: List<IncomeRecord>,
+        val profile: UserProfile?,
+    )
+
+    private fun observeSessionData(): kotlinx.coroutines.flow.Flow<FawateeriUiState> {
         val dataStreamsFlow = combine(
             repository.observeInvoicesWithCoverage(currentUserId),
-            repository.observeIncomes(currentUserId),
-            profileFlow,
-        ) { invoiceObservation, incomes, profile ->
-            Triple(invoiceObservation, incomes, profile)
+            repository.observeIncomesWithCoverage(currentUserId),
+            repository.observeUserProfileWithCoverage(currentUserId),
+        ) { invoiceObservation, incomeObservation, profileObservation ->
+            Triple(invoiceObservation, incomeObservation, profileObservation)
         }
 
         val filterStateFlow = combine(
@@ -95,31 +132,78 @@ class FawateeriViewModel(
         }
 
         return flow {
+            if (!isSessionStillAuthoritative()) return@flow
             emit(FawateeriUiState.Loading)
+            var lastConfirmedInputs: VerifiedDashboardInputs? = null
+
             combine(
                 dataStreamsFlow,
                 filterStateFlow,
-            ) { (observation, incomes, profile), (query, sort, localPeriod) ->
-                val activePeriod = localPeriod
-                    ?: CyclePeriod.fromWire(profile?.selectedPeriod)
-                val projected = DashboardProjection.project(
-                    invoices = observation.invoices,
-                    incomes = incomes,
-                    period = activePeriod,
-                    query = query,
-                    sortOrder = sort,
-                )
-                FawateeriUiState.Success(
-                    data = projected,
-                    isStaleUpdating = observation.isStaleUpdating || !observation.coverageComplete,
-                ) as FawateeriUiState
+            ) { (invoiceObs, incomeObs, profileObs), (query, sort, localPeriod) ->
+                if (!isSessionStillAuthoritative()) {
+                    throw CancellationException("Session invalidated")
+                }
+                val allConfirmed =
+                    invoiceObs.coverageState == StreamCoverageState.CONFIRMED &&
+                        incomeObs.coverageState == StreamCoverageState.CONFIRMED &&
+                        profileObs.coverageState == StreamCoverageState.CONFIRMED
+
+                if (allConfirmed) {
+                    val confirmed = VerifiedDashboardInputs(
+                        invoices = invoiceObs.invoices,
+                        incomes = incomeObs.incomes,
+                        profile = profileObs.profile,
+                    )
+                    lastConfirmedInputs = confirmed
+                    val activePeriod = localPeriod
+                        ?: CyclePeriod.fromWire(confirmed.profile?.selectedPeriod)
+                    val projected = DashboardProjection.project(
+                        invoices = confirmed.invoices,
+                        incomes = confirmed.incomes,
+                        period = activePeriod,
+                        query = query,
+                        sortOrder = sort,
+                    )
+                    FawateeriUiState.Success(
+                        data = projected,
+                        isStaleUpdating = false,
+                        syncStatusMessage = null,
+                    ) as FawateeriUiState
+                } else {
+                    val priorConfirmed = lastConfirmedInputs
+                    if (priorConfirmed != null) {
+                        // Hold strictly the last complete confirmed triplet with latest user filter/period intent;
+                        // never mix prior confirmed invoices with newly pending incomes or profile data.
+                        val activePeriod = localPeriod
+                            ?: CyclePeriod.fromWire(priorConfirmed.profile?.selectedPeriod)
+                        val projected = DashboardProjection.project(
+                            invoices = priorConfirmed.invoices,
+                            incomes = priorConfirmed.incomes,
+                            period = activePeriod,
+                            query = query,
+                            sortOrder = sort,
+                        )
+                        FawateeriUiState.Success(
+                            data = projected,
+                            isStaleUpdating = true,
+                            syncStatusMessage = FawateeriUiState.DEFAULT_STALE_SYNC_MESSAGE,
+                        ) as FawateeriUiState
+                    } else {
+                        // Cold start with unconfirmed/cached/pending stream: never present zero totals as truth.
+                        FawateeriUiState.Loading
+                    }
+                }
             }
                 .catch { error ->
                     val rootError = unwrapOrThrowCancellation(error)
-                    emit(FawateeriUiState.Error(mapReadErrorMessage(rootError)))
+                    if (isSessionStillAuthoritative()) {
+                        emit(FawateeriUiState.Error(mapReadErrorMessage(rootError)))
+                    }
                 }
                 .collect { state ->
-                    emit(state)
+                    if (isSessionStillAuthoritative()) {
+                        emit(state)
+                    }
                 }
         }
     }
@@ -152,12 +236,41 @@ class FawateeriViewModel(
     }
 
     fun beginNewInvoiceSession() {
-        pendingCreateInvoiceId = null
+        // Preserve any unresolved IN_FLIGHT, AMBIGUOUS, or CONFLICT_CONFIRMED pending create identity
+        // within the same authenticated session so Back/reopen cannot silently mint a duplicate invoice.
+        synchronized(pendingCreateLock) {
+            if (pendingCreateOperation == null) {
+                _pendingCreateConflict.value = null
+            }
+        }
     }
 
     fun clearPendingCreateSession() {
-        pendingCreateInvoiceId = null
+        // Never discard an unresolved IN_FLIGHT, AMBIGUOUS, or CONFLICT_CONFIRMED create operation on Back.
+        synchronized(pendingCreateLock) {
+            if (pendingCreateOperation == null) {
+                _pendingCreateConflict.value = null
+            }
+        }
     }
+
+    /**
+     * Explicit safe user resolution after a server-confirmed create conflict:
+     * releases the conflicted pending create identity so the user can submit a new invoice deliberately.
+     */
+    fun resolvePendingCreateConflictAsNewInvoice(): Boolean {
+        if (_isSaving.value) return false
+        synchronized(pendingCreateLock) {
+            val current = pendingCreateOperation ?: return false
+            if (current.status != PendingCreateStatus.CONFLICT_CONFIRMED) return false
+            pendingCreateOperation = null
+            _pendingCreateConflict.value = null
+            return true
+        }
+    }
+
+    internal fun currentPendingCreateOperation(): PendingCreateOperation? =
+        synchronized(pendingCreateLock) { pendingCreateOperation }
 
     fun onSearchQueryChanged(query: String) {
         _searchQuery.value = query
@@ -169,8 +282,11 @@ class FawateeriViewModel(
 
     fun onPeriodSelected(period: CyclePeriod) {
         _localPeriodOverride.value = period
+        if (!isSessionStillAuthoritative()) return
         viewModelScope.launch {
-            repository.updateSelectedPeriod(currentUserId, period)
+            if (isSessionStillAuthoritative()) {
+                repository.updateSelectedPeriod(currentUserId, period)
+            }
         }
     }
 
@@ -189,69 +305,152 @@ class FawateeriViewModel(
         editBase: InvoiceEditBase? = null,
         onComplete: () -> Unit,
     ) {
-        if (_isSaving.value) return
+        if (!isSessionStillAuthoritative()) return
+        // Atomic single-flight admission BEFORE coroutine dispatch so rapid double-taps cannot race.
+        if (!_isSaving.compareAndSet(false, true)) return
         val resolvedEditId = editBase?.invoiceId ?: editingInvoiceId?.takeIf { it.isNotBlank() }
 
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val result: Result<Any> = if (resolvedEditId == null) {
-                    val stablePendingId = pendingCreateInvoiceId
-                        ?: repository.generatePendingInvoiceId(currentUserId).also {
-                            pendingCreateInvoiceId = it
-                        }
-                    repository.addInvoice(
-                        userId = currentUserId,
-                        title = title,
-                        amount = amount,
-                        categories = categories,
-                        hasReceiptPhoto = hasReceiptPhoto,
-                        receiptPhotoUri = receiptPhotoUri,
-                        notes = notes,
-                        lineItems = lineItems,
-                        invoiceDateMs = invoiceDateMs,
-                        currencyCode = currencyCode,
-                        customCurrencyLabel = customCurrencyLabel,
-                        pendingInvoiceId = stablePendingId,
-                    )
-                } else {
-                    repository.updateInvoice(
-                        userId = currentUserId,
-                        invoiceId = resolvedEditId,
-                        title = title,
-                        amount = amount,
-                        categories = categories,
-                        hasReceiptPhoto = hasReceiptPhoto,
-                        receiptPhotoUri = receiptPhotoUri,
-                        notes = notes,
-                        lineItems = lineItems,
-                        invoiceDateMs = invoiceDateMs,
-                        currencyCode = currencyCode,
-                        customCurrencyLabel = customCurrencyLabel,
-                        editBase = editBase,
-                    )
-                }
+        try {
+            viewModelScope.launch {
+                try {
+                    if (!isSessionStillAuthoritative()) {
+                        invalidateSession()
+                        return@launch
+                    }
 
-                result.onSuccess {
-                    if (resolvedEditId == null) {
-                        pendingCreateInvoiceId = null
+                    val result: Result<Any> = if (resolvedEditId == null) {
+                        val activePendingOp: PendingCreateOperation = try {
+                            val validated = InvoiceDraftLogic.validateSnapshotForPersistence(
+                                title = title,
+                                amount = amount,
+                                categories = categories,
+                                lineItems = lineItems,
+                                currencyCode = currencyCode,
+                                customCurrencyLabel = customCurrencyLabel,
+                                invoiceDateMs = invoiceDateMs,
+                                hasReceiptPhoto = hasReceiptPhoto,
+                                receiptPhotoUri = receiptPhotoUri,
+                                notes = notes,
+                            )
+                            val validatedLines = InvoiceV2Codec.validateLineItemsForV2Write(validated.lineItems)
+                            val submittedNormalized = repository.normalizeCreateIntent(validated, validatedLines)
+
+                            synchronized(pendingCreateLock) {
+                                val existing = pendingCreateOperation
+                                val nextOp = if (existing != null) {
+                                    // Preserve original pendingInvoiceId and immutable submittedIntent across retries.
+                                    existing.copy(status = PendingCreateStatus.IN_FLIGHT)
+                                } else {
+                                    PendingCreateOperation(
+                                        pendingInvoiceId = repository.generatePendingInvoiceId(currentUserId),
+                                        submittedIntent = submittedNormalized,
+                                        status = PendingCreateStatus.IN_FLIGHT,
+                                    )
+                                }
+                                pendingCreateOperation = nextOp
+                                nextOp
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (isSessionStillAuthoritative()) {
+                                _events.tryEmit("تعذر التحقق من بيانات الفاتورة قبل الحفظ")
+                            }
+                            return@launch
+                        }
+
+                        repository.addInvoice(
+                            userId = currentUserId,
+                            title = title,
+                            amount = amount,
+                            categories = categories,
+                            hasReceiptPhoto = hasReceiptPhoto,
+                            receiptPhotoUri = receiptPhotoUri,
+                            notes = notes,
+                            lineItems = lineItems,
+                            invoiceDateMs = invoiceDateMs,
+                            currencyCode = currencyCode,
+                            customCurrencyLabel = customCurrencyLabel,
+                            pendingInvoiceId = activePendingOp.pendingInvoiceId,
+                        )
+                    } else {
+                        repository.updateInvoice(
+                            userId = currentUserId,
+                            invoiceId = resolvedEditId,
+                            title = title,
+                            amount = amount,
+                            categories = categories,
+                            hasReceiptPhoto = hasReceiptPhoto,
+                            receiptPhotoUri = receiptPhotoUri,
+                            notes = notes,
+                            lineItems = lineItems,
+                            invoiceDateMs = invoiceDateMs,
+                            currencyCode = currencyCode,
+                            customCurrencyLabel = customCurrencyLabel,
+                            editBase = editBase,
+                        )
                     }
-                    _events.tryEmit(
-                        if (resolvedEditId == null) "تم حفظ الفاتورة بنجاح"
-                        else "تم تحديث الفاتورة"
-                    )
-                    onComplete()
-                }.onFailure { err ->
-                    val message = when (err) {
-                        is InvoiceConflictException -> err.message ?: "تغيّرت الفاتورة من جلسة أخرى؛ أعد فتحها قبل الحفظ"
-                        is InvoiceDataIntegrityException -> "تعذر التحقق من بيانات الفاتورة قبل الحفظ"
-                        else -> "تعذر حفظ الفاتورة، حاول مرة أخرى"
+
+                    if (!isSessionStillAuthoritative()) {
+                        invalidateSession()
+                        return@launch
                     }
-                    _events.tryEmit(message)
+
+                    result.onSuccess {
+                        if (resolvedEditId == null) {
+                            synchronized(pendingCreateLock) {
+                                pendingCreateOperation = null
+                            }
+                            _pendingCreateConflict.value = null
+                        }
+                        _events.tryEmit(
+                            if (resolvedEditId == null) "تم حفظ الفاتورة بنجاح"
+                            else "تم تحديث الفاتورة"
+                        )
+                        onComplete()
+                    }.onFailure { err ->
+                        if (resolvedEditId == null) {
+                            synchronized(pendingCreateLock) {
+                                val current = pendingCreateOperation
+                                if (current != null) {
+                                    val nextStatus = if (err is InvoiceConflictException) {
+                                        PendingCreateStatus.CONFLICT_CONFIRMED
+                                    } else {
+                                        PendingCreateStatus.AMBIGUOUS
+                                    }
+                                    pendingCreateOperation = current.copy(status = nextStatus)
+                                }
+                            }
+                            if (err is InvoiceConflictException) {
+                                _pendingCreateConflict.value = err.message
+                                    ?: "تم حفظ الفاتورة مسبقاً ببيانات مختلفة؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة."
+                            }
+                        }
+                        val message = when (err) {
+                            is InvoiceConflictException -> err.message ?: "تغيّرت الفاتورة من جلسة أخرى؛ أعد فتحها قبل الحفظ"
+                            is InvoiceAuthoritativeReadException -> err.message ?: "تعذر التحقق من حالة الحفظ على الخادم، حاول مرة أخرى"
+                            is InvoiceDataIntegrityException -> "تعذر التحقق من بيانات الفاتورة قبل الحفظ"
+                            else -> "تعذر حفظ الفاتورة، حاول مرة أخرى"
+                        }
+                        _events.tryEmit(message)
+                    }
+                } catch (e: CancellationException) {
+                    if (resolvedEditId == null && isSessionStillAuthoritative()) {
+                        synchronized(pendingCreateLock) {
+                            val current = pendingCreateOperation
+                            if (current != null && current.status == PendingCreateStatus.IN_FLIGHT) {
+                                pendingCreateOperation = current.copy(status = PendingCreateStatus.AMBIGUOUS)
+                            }
+                        }
+                    }
+                    throw e
+                } finally {
+                    _isSaving.value = false
                 }
-            } finally {
-                _isSaving.value = false
             }
+        } catch (t: Throwable) {
+            _isSaving.value = false
+            throw t
         }
     }
 
@@ -260,25 +459,39 @@ class FawateeriViewModel(
         editBase: InvoiceEditBase? = null,
         onComplete: () -> Unit,
     ) {
-        if (_isSaving.value) return
+        if (!isSessionStillAuthoritative()) return
+        if (!_isSaving.compareAndSet(false, true)) return
         val targetId = editBase?.invoiceId ?: invoiceId
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val result = repository.deleteInvoice(currentUserId, targetId, editBase = editBase)
-                result.onSuccess {
-                    _events.tryEmit("تم حذف الفاتورة")
-                    onComplete()
-                }.onFailure { err ->
-                    val message = when (err) {
-                        is InvoiceConflictException -> err.message ?: "تغيّرت الفاتورة من جلسة أخرى قبل الحذف"
-                        else -> "تعذر حذف الفاتورة"
+        try {
+            viewModelScope.launch {
+                try {
+                    if (!isSessionStillAuthoritative()) {
+                        invalidateSession()
+                        return@launch
                     }
-                    _events.tryEmit(message)
+                    val result = repository.deleteInvoice(currentUserId, targetId, editBase = editBase)
+                    if (!isSessionStillAuthoritative()) {
+                        invalidateSession()
+                        return@launch
+                    }
+                    result.onSuccess {
+                        _events.tryEmit("تم حذف الفاتورة")
+                        onComplete()
+                    }.onFailure { err ->
+                        val message = when (err) {
+                            is InvoiceConflictException -> err.message ?: "تغيّرت الفاتورة من جلسة أخرى قبل الحذف"
+                            is InvoiceAuthoritativeReadException -> err.message ?: "تعذر التحقق من حالة الفاتورة قبل الحذف"
+                            else -> "تعذر حذف الفاتورة"
+                        }
+                        _events.tryEmit(message)
+                    }
+                } finally {
+                    _isSaving.value = false
                 }
-            } finally {
-                _isSaving.value = false
             }
+        } catch (t: Throwable) {
+            _isSaving.value = false
+            throw t
         }
     }
 
@@ -290,42 +503,65 @@ class FawateeriViewModel(
         source: String?,
         onComplete: () -> Unit,
     ) {
-        if (_isSaving.value) return
-        viewModelScope.launch {
-            _isSaving.value = true
-            try {
-                val result = repository.addIncome(
-                    userId = currentUserId,
-                    amount = amount,
-                    periodType = periodType,
-                    cycleLabel = cycleLabel,
-                    cycleStartLabel = cycleStartLabel,
-                    source = source,
-                )
-                result.onSuccess {
-                    _localPeriodOverride.value = periodType
-                    repository.updateSelectedPeriod(currentUserId, periodType)
-                    _events.tryEmit("تمت إضافة الدخل وبدء الدورة الجديدة")
-                    onComplete()
-                }.onFailure {
-                    _events.tryEmit("تعذر حفظ سجل الدخل")
+        if (!isSessionStillAuthoritative()) return
+        if (!_isSaving.compareAndSet(false, true)) return
+        try {
+            viewModelScope.launch {
+                try {
+                    if (!isSessionStillAuthoritative()) {
+                        invalidateSession()
+                        return@launch
+                    }
+                    val result = repository.addIncome(
+                        userId = currentUserId,
+                        amount = amount,
+                        periodType = periodType,
+                        cycleLabel = cycleLabel,
+                        cycleStartLabel = cycleStartLabel,
+                        source = source,
+                    )
+                    if (!isSessionStillAuthoritative()) {
+                        invalidateSession()
+                        return@launch
+                    }
+                    result.onSuccess {
+                        _localPeriodOverride.value = periodType
+                        repository.updateSelectedPeriod(currentUserId, periodType)
+                        _events.tryEmit("تمت إضافة الدخل وبدء الدورة الجديدة")
+                        onComplete()
+                    }.onFailure {
+                        _events.tryEmit("تعذر حفظ سجل الدخل")
+                    }
+                } finally {
+                    _isSaving.value = false
                 }
-            } finally {
-                _isSaving.value = false
             }
+        } catch (t: Throwable) {
+            _isSaving.value = false
+            throw t
         }
     }
 
     fun deleteIncome(incomeId: String) {
+        if (!isSessionStillAuthoritative()) return
         viewModelScope.launch {
+            if (!isSessionStillAuthoritative()) return@launch
             repository.deleteIncome(currentUserId, incomeId)
-                .onSuccess { _events.tryEmit("تم حذف سجل الدخل") }
-                .onFailure { _events.tryEmit("تعذر حذف سجل الدخل") }
+                .onSuccess {
+                    if (isSessionStillAuthoritative()) {
+                        _events.tryEmit("تم حذف سجل الدخل")
+                    }
+                }
+                .onFailure {
+                    if (isSessionStillAuthoritative()) {
+                        _events.tryEmit("تعذر حذف سجل الدخل")
+                    }
+                }
         }
     }
 
     override fun onCleared() {
-        repository.clearSessionCache()
+        invalidateSession()
         super.onCleared()
     }
 

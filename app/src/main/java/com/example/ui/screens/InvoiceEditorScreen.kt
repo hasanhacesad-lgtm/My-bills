@@ -800,7 +800,8 @@ fun InvoiceEditorScreen(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     TextButton(
-                        onClick = { showDeleteDialog = true },
+                        onClick = { if (!isSaving) showDeleteDialog = true },
+                        enabled = !isSaving,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("editor_delete_button"),
@@ -836,6 +837,7 @@ fun InvoiceEditorScreen(
 
             Button(
                 onClick = {
+                    if (isSaving) return@Button
                     val result = InvoiceDraftLogic.validateAndBuildSnapshot(
                         rows = rows.toList(),
                         currencyCode = activeCurrencyCode,
@@ -897,9 +899,11 @@ fun InvoiceEditorScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        if (isSaving) return@TextButton
                         showDeleteDialog = false
                         onDelete(latchedInvoiceId)
                     },
+                    enabled = !isSaving,
                     modifier = Modifier.testTag("editor_confirm_delete_button"),
                 ) {
                     Text(

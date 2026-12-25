@@ -9,6 +9,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
@@ -52,6 +54,8 @@ class FawateeriRepository internal constructor(
     private val incomesFlowProvider: ((String) -> Flow<List<IncomeRecord>>)? = null,
     private val workspaceInitProvider: (suspend (String) -> Result<Unit>)? = null,
     private val periodUpdateProvider: (suspend (String, CyclePeriod) -> Result<Unit>)? = null,
+    private val profileObservationProvider: ((String) -> Flow<ProfileObservation>)? = null,
+    private val incomesObservationProvider: ((String) -> Flow<IncomeObservation>)? = null,
 ) {
     constructor(
         db: FirebaseFirestore,
@@ -79,6 +83,7 @@ class FawateeriRepository internal constructor(
     private val verifiedCache = ConcurrentHashMap<RevisionCacheKey, Invoice>()
     @Volatile
     private var activeCacheUid: String? = null
+    private val sessionGeneration = AtomicLong(0L)
 
     private val parentDocsReadCount = AtomicLong(0L)
     private val childDocsReadCount = AtomicLong(0L)
@@ -114,6 +119,7 @@ class FawateeriRepository internal constructor(
     }
 
     fun clearSessionCache() {
+        sessionGeneration.incrementAndGet()
         verifiedCache.clear()
         activeCacheUid = null
     }
@@ -121,6 +127,7 @@ class FawateeriRepository internal constructor(
     private fun ensureCacheScopedTo(uid: String) {
         val current = activeCacheUid
         if (current != null && current != uid) {
+            sessionGeneration.incrementAndGet()
             verifiedCache.clear()
         }
         activeCacheUid = uid
@@ -135,6 +142,9 @@ class FawateeriRepository internal constructor(
             }
         }
     }
+
+    fun isCurrentUser(expectedUserId: String): Boolean =
+        currentUidProvider() == expectedUserId
 
     private fun requireUserId(expectedUserId: String? = null): String {
         val uid = currentUidProvider()
@@ -160,25 +170,59 @@ class FawateeriRepository internal constructor(
         return generated
     }
 
-    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+    fun observeUserProfile(userId: String): Flow<UserProfile?> =
+        observeUserProfileWithCoverage(userId)
+            .filter { it.coverageState == StreamCoverageState.CONFIRMED }
+            .map { it.profile }
+
+    fun observeUserProfileWithCoverage(userId: String): Flow<ProfileObservation> = flow {
         val uid = requireUserId(userId)
+        val customObs = profileObservationProvider
+        if (customObs != null) {
+            emitAll(customObs(uid))
+            return@flow
+        }
         val custom = profileFlowProvider
         if (custom != null) {
-            emitAll(custom(uid))
+            emitAll(custom(uid).map { ProfileObservation(it, StreamCoverageState.CONFIRMED) })
             return@flow
         }
         val path = "users/$uid"
+        var lastConfirmedProfile: UserProfile? = null
+        var hasConfirmedOnce = false
         emitAll(
             requireDb().collection("users").document(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    if (snapshot.exists()) {
-                        snapshot.toObject(
-                            UserProfile::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                        )
+                    requireUserId(uid)
+                    val unconfirmed = snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()
+                    if (unconfirmed) {
+                        if (hasConfirmedOnce) {
+                            ProfileObservation(
+                                profile = lastConfirmedProfile,
+                                coverageState = StreamCoverageState.REFRESHING_STALE,
+                            )
+                        } else {
+                            ProfileObservation(
+                                profile = null,
+                                coverageState = StreamCoverageState.PENDING_INITIAL,
+                            )
+                        }
                     } else {
-                        null
+                        val parsed = if (snapshot.exists()) {
+                            snapshot.toObject(
+                                UserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                            )
+                        } else {
+                            null
+                        }
+                        lastConfirmedProfile = parsed
+                        hasConfirmedOnce = true
+                        ProfileObservation(
+                            profile = parsed,
+                            coverageState = StreamCoverageState.CONFIRMED,
+                        )
                     }
                 }
                 .catch { error ->
@@ -189,23 +233,32 @@ class FawateeriRepository internal constructor(
     }
 
     fun observeInvoices(userId: String): Flow<List<Invoice>> =
-        observeInvoicesWithCoverage(userId).map { it.invoices }
+        observeInvoicesWithCoverage(userId)
+            .filter { it.coverageState == StreamCoverageState.CONFIRMED }
+            .map { it.invoices }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeInvoicesWithCoverage(userId: String): Flow<InvoiceObservation> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/invoices"
         val semaphore = Semaphore(maxConcurrentChildHydrations.coerceIn(1, MAX_ALLOWED_CONCURRENCY))
+        val snapshotGeneration = AtomicLong(0L)
         var lastServerVerified: List<Invoice>? = null
 
         emitAll(
             invoiceDataSource.observeInvoiceParents(uid)
                 .transformLatest { parentSnap ->
+                    val currentGen = snapshotGeneration.incrementAndGet()
+                    val sessionEpoch = sessionGeneration.get()
                     requireUserId(uid)
                     parentDocsReadCount.addAndGet(parentSnap.documents.size.toLong())
 
+                    val parentUnconfirmed = parentSnap.isFromCache ||
+                        parentSnap.hasPendingWrites ||
+                        parentSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+
                     // Never treat cold cache or local pending writes as authoritative.
-                    if (parentSnap.isFromCache || parentSnap.hasPendingWrites) {
+                    if (parentUnconfirmed) {
                         val previousVerified = lastServerVerified
                         if (previousVerified != null) {
                             emit(
@@ -214,20 +267,58 @@ class FawateeriRepository internal constructor(
                                     isServerConfirmed = false,
                                     isStaleUpdating = true,
                                     coverageComplete = false,
+                                    coverageState = StreamCoverageState.REFRESHING_STALE,
+                                )
+                            )
+                        } else {
+                            emit(
+                                InvoiceObservation(
+                                    invoices = emptyList(),
+                                    isServerConfirmed = false,
+                                    isStaleUpdating = false,
+                                    coverageComplete = false,
+                                    coverageState = StreamCoverageState.PENDING_INITIAL,
                                 )
                             )
                         }
                         return@transformLatest
                     }
 
-                    val assembled = hydrateAuthoritativeParentSnapshot(
+                    val prepared = prepareAuthoritativeParents(uid, parentSnap.documents)
+                    val needsChildHydration = prepared.activeV2Parents.any { parent ->
+                        verifiedCache[RevisionCacheKey(uid, parent.invoiceId, parent.revision)] == null
+                    }
+                    val previousVerified = lastServerVerified
+                    if (previousVerified != null && needsChildHydration) {
+                        // Publish explicit refreshing/stale state BEFORE starting async child hydration
+                        // so previously verified data is never mistaken for current during bounded hydration.
+                        emit(
+                            InvoiceObservation(
+                                invoices = previousVerified,
+                                isServerConfirmed = false,
+                                isStaleUpdating = true,
+                                coverageComplete = false,
+                                coverageState = StreamCoverageState.REFRESHING_STALE,
+                            )
+                        )
+                    }
+
+                    val isGenerationCurrent: () -> Boolean = {
+                        snapshotGeneration.get() == currentGen &&
+                            sessionGeneration.get() == sessionEpoch &&
+                            isCurrentUser(uid)
+                    }
+
+                    val assembled = hydratePreparedParents(
                         uid = uid,
-                        rawParents = parentSnap.documents,
+                        prepared = prepared,
                         semaphore = semaphore,
+                        isGenerationCurrent = isGenerationCurrent,
                     )
 
-                    // Re-verify session identity before accepting or publishing result
+                    // Re-verify session & generation identity before accepting or publishing result
                     requireUserId(uid)
+                    if (!isGenerationCurrent()) return@transformLatest
                     lastServerVerified = assembled
                     emit(
                         InvoiceObservation(
@@ -235,6 +326,7 @@ class FawateeriRepository internal constructor(
                             isServerConfirmed = true,
                             isStaleUpdating = false,
                             coverageComplete = true,
+                            coverageState = StreamCoverageState.CONFIRMED,
                         )
                     )
                 }
@@ -245,11 +337,16 @@ class FawateeriRepository internal constructor(
         )
     }
 
-    private suspend fun hydrateAuthoritativeParentSnapshot(
+    private data class PreparedParentBatch(
+        val activeV2Parents: List<InvoiceV2Codec.DecodedParent.V2Active>,
+        val legacyInvoices: List<Invoice>,
+        val seenIds: Set<String>,
+    )
+
+    private fun prepareAuthoritativeParents(
         uid: String,
         rawParents: List<RawDocument>,
-        semaphore: Semaphore,
-    ): List<Invoice> = coroutineScope {
+    ): PreparedParentBatch {
         val activeV2Parents = mutableListOf<InvoiceV2Codec.DecodedParent.V2Active>()
         val legacyInvoices = mutableListOf<Invoice>()
         val seenIds = HashSet<String>(rawParents.size)
@@ -291,13 +388,26 @@ class FawateeriRepository internal constructor(
             }
         }
 
-        val hydratedV2 = activeV2Parents.map { parent ->
+        return PreparedParentBatch(
+            activeV2Parents = activeV2Parents,
+            legacyInvoices = legacyInvoices,
+            seenIds = seenIds,
+        )
+    }
+
+    private suspend fun hydratePreparedParents(
+        uid: String,
+        prepared: PreparedParentBatch,
+        semaphore: Semaphore,
+        isGenerationCurrent: () -> Boolean,
+    ): List<Invoice> = coroutineScope {
+        val hydratedV2 = prepared.activeV2Parents.map { parent ->
             async {
-                hydrateSingleV2Invoice(uid, parent, semaphore)
+                hydrateSingleV2Invoice(uid, parent, semaphore, isGenerationCurrent)
             }
         }.awaitAll()
 
-        (hydratedV2 + legacyInvoices).sortedWith(
+        (hydratedV2 + prepared.legacyInvoices).sortedWith(
             compareByDescending<Invoice> { it.invoiceDateMs }.thenByDescending { it.id }
         )
     }
@@ -306,6 +416,7 @@ class FawateeriRepository internal constructor(
         uid: String,
         initialParent: InvoiceV2Codec.DecodedParent.V2Active,
         semaphore: Semaphore,
+        isGenerationCurrent: () -> Boolean,
     ): Invoice {
         requireUserId(uid)
         val cacheKey = RevisionCacheKey(uid, initialParent.invoiceId, initialParent.revision)
@@ -319,6 +430,7 @@ class FawateeriRepository internal constructor(
 
         for (attempt in 0..MAX_HYDRATION_RETRIES) {
             requireUserId(uid)
+            if (!isGenerationCurrent()) throw CancellationException("Superseded hydration generation")
             val childSnap = semaphore.withPermit {
                 val nowActive = activeChildQueries.incrementAndGet()
                 updatePeakConcurrency(nowActive)
@@ -337,8 +449,12 @@ class FawateeriRepository internal constructor(
             }
 
             requireUserId(uid)
+            if (!isGenerationCurrent()) throw CancellationException("Superseded hydration generation")
 
-            if (childSnap.isFromCache || childSnap.hasPendingWrites) {
+            if (childSnap.isFromCache ||
+                childSnap.hasPendingWrites ||
+                childSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+            ) {
                 throw InvoiceDataIntegrityException(
                     currentParent.invoiceId,
                     "child_snapshot_not_server_authoritative",
@@ -348,6 +464,7 @@ class FawateeriRepository internal constructor(
             when (val assembled = InvoiceV2Codec.assembleV2Invoice(currentParent, childSnap.documents, uid)) {
                 is InvoiceV2Codec.AssembleV2Result.Success -> {
                     requireUserId(uid)
+                    if (!isGenerationCurrent()) throw CancellationException("Superseded hydration generation")
                     evictOtherRevisions(uid, currentParent.invoiceId, keepRevision = currentParent.revision)
                     verifiedCache[RevisionCacheKey(uid, currentParent.invoiceId, currentParent.revision)] =
                         assembled.invoice
@@ -361,42 +478,60 @@ class FawateeriRepository internal constructor(
                     if (attempt < MAX_HYDRATION_RETRIES) {
                         if (retryDelayMs > 0L) delay(retryDelayMs)
                         requireUserId(uid)
+                        if (!isGenerationCurrent()) throw CancellationException("Superseded hydration generation")
                         // Re-fetch authoritative parent in case rows advanced ahead of the initial parent snapshot
-                        val refreshedParentRaw = invoiceDataSource.getInvoiceParent(
+                        val refreshedLookup = invoiceDataSource.getInvoiceParentResult(
                             uid = uid,
                             invoiceId = currentParent.invoiceId,
                             fromServer = true,
                         )
-                        if (refreshedParentRaw != null) {
-                            parentDocsReadCount.incrementAndGet()
-                            when (val reDecoded = InvoiceV2Codec.decodeParentDocument(
-                                refreshedParentRaw.id,
-                                refreshedParentRaw.data,
-                                uid,
-                            )) {
-                                is InvoiceV2Codec.DecodedParent.V2Active -> {
-                                    currentParent = reDecoded
-                                    val refreshedKey = RevisionCacheKey(uid, reDecoded.invoiceId, reDecoded.revision)
-                                    verifiedCache[refreshedKey]?.let { cached ->
-                                        cacheHitsCount.incrementAndGet()
-                                        return cached
-                                    }
+                        requireUserId(uid)
+                        if (!isGenerationCurrent()) throw CancellationException("Superseded hydration generation")
+                        if (refreshedLookup.isFromCache || refreshedLookup.hasPendingWrites) {
+                            throw InvoiceDataIntegrityException(
+                                currentParent.invoiceId,
+                                "retry_parent_not_server_authoritative",
+                            )
+                        }
+                        val refreshedParentRaw = refreshedLookup.document
+                            ?: throw InvoiceDataIntegrityException(
+                                currentParent.invoiceId,
+                                "invoice_deleted_during_hydration",
+                            )
+                        if (refreshedParentRaw.isFromCache || refreshedParentRaw.hasPendingWrites) {
+                            throw InvoiceDataIntegrityException(
+                                currentParent.invoiceId,
+                                "retry_parent_not_server_authoritative",
+                            )
+                        }
+                        parentDocsReadCount.incrementAndGet()
+                        when (val reDecoded = InvoiceV2Codec.decodeParentDocument(
+                            refreshedParentRaw.id,
+                            refreshedParentRaw.data,
+                            uid,
+                        )) {
+                            is InvoiceV2Codec.DecodedParent.V2Active -> {
+                                currentParent = reDecoded
+                                val refreshedKey = RevisionCacheKey(uid, reDecoded.invoiceId, reDecoded.revision)
+                                verifiedCache[refreshedKey]?.let { cached ->
+                                    cacheHitsCount.incrementAndGet()
+                                    return cached
                                 }
-                                is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
-                                    throw InvoiceDataIntegrityException(
-                                        currentParent.invoiceId,
-                                        "invoice_deleted_during_hydration",
-                                    )
-                                }
-                                is InvoiceV2Codec.DecodedParent.Invalid -> {
-                                    throw InvoiceDataIntegrityException(reDecoded.invoiceId, reDecoded.reason)
-                                }
-                                is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
-                                    throw InvoiceDataIntegrityException(
-                                        currentParent.invoiceId,
-                                        "unexpected_legacy_during_v2_hydration",
-                                    )
-                                }
+                            }
+                            is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                                throw InvoiceDataIntegrityException(
+                                    currentParent.invoiceId,
+                                    "invoice_deleted_during_hydration",
+                                )
+                            }
+                            is InvoiceV2Codec.DecodedParent.Invalid -> {
+                                throw InvoiceDataIntegrityException(reDecoded.invoiceId, reDecoded.reason)
+                            }
+                            is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                                throw InvoiceDataIntegrityException(
+                                    currentParent.invoiceId,
+                                    "unexpected_legacy_during_v2_hydration",
+                                )
                             }
                         }
                     }
@@ -415,23 +550,58 @@ class FawateeriRepository internal constructor(
         }
     }
 
-    fun observeIncomes(userId: String): Flow<List<IncomeRecord>> = flow {
+    fun observeIncomes(userId: String): Flow<List<IncomeRecord>> =
+        observeIncomesWithCoverage(userId)
+            .filter { it.coverageState == StreamCoverageState.CONFIRMED }
+            .map { it.incomes }
+
+    fun observeIncomesWithCoverage(userId: String): Flow<IncomeObservation> = flow {
         val uid = requireUserId(userId)
+        val customObs = incomesObservationProvider
+        if (customObs != null) {
+            emitAll(customObs(uid))
+            return@flow
+        }
         val custom = incomesFlowProvider
         if (custom != null) {
-            emitAll(custom(uid))
+            emitAll(custom(uid).map { IncomeObservation(it, StreamCoverageState.CONFIRMED) })
             return@flow
         }
         val path = "users/$uid/incomes"
+        var lastConfirmedIncomes: List<IncomeRecord>? = null
         emitAll(
             requireDb().collection("users").document(uid).collection("incomes")
                 .orderBy("recordedAtMs", Query.Direction.ASCENDING)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        IncomeRecord::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    )
+                    requireUserId(uid)
+                    val unconfirmed = snapshot.metadata.isFromCache ||
+                        snapshot.metadata.hasPendingWrites() ||
+                        snapshot.documents.any { it.metadata.isFromCache || it.metadata.hasPendingWrites() }
+                    if (unconfirmed) {
+                        val prev = lastConfirmedIncomes
+                        if (prev != null) {
+                            IncomeObservation(
+                                incomes = prev,
+                                coverageState = StreamCoverageState.REFRESHING_STALE,
+                            )
+                        } else {
+                            IncomeObservation(
+                                incomes = emptyList(),
+                                coverageState = StreamCoverageState.PENDING_INITIAL,
+                            )
+                        }
+                    } else {
+                        val list = snapshot.toObjects(
+                            IncomeRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                        lastConfirmedIncomes = list
+                        IncomeObservation(
+                            incomes = list,
+                            coverageState = StreamCoverageState.CONFIRMED,
+                        )
+                    }
                 }
                 .catch { error ->
                     handleStreamError(error, OperationType.LIST, path, uid)
@@ -514,6 +684,89 @@ class FawateeriRepository internal constructor(
         }
     }
 
+    internal fun normalizeCreateIntent(
+        validated: ValidatedInvoiceSnapshot,
+        validatedLines: List<InvoiceV2Codec.ValidatedV2LineInput>,
+    ): NormalizedInvoiceCreateIntent {
+        val cleanCustomLabel = if (validated.currencyCode == InvoiceCurrencyCode.CUSTOM) {
+            validated.customCurrencyLabel?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val cleanReceiptUri = if (validated.hasReceiptPhoto) {
+            validated.receiptPhotoUri?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val cleanNotes = validated.notes?.trim()?.takeIf { it.isNotEmpty() }
+        return NormalizedInvoiceCreateIntent(
+            invoiceDateMs = validated.invoiceDateMs,
+            currencyCode = validated.currencyCode,
+            customCurrencyLabel = cleanCustomLabel,
+            hasReceiptPhoto = validated.hasReceiptPhoto,
+            receiptPhotoUri = cleanReceiptUri,
+            notes = cleanNotes,
+            amountMinor = validated.amountMinor,
+            lineItems = validatedLines.mapIndexed { slot, line ->
+                NormalizedLineIntent(
+                    slot = slot,
+                    name = line.name,
+                    category = line.category,
+                    quantity = line.quantity,
+                    unitPriceMinor = line.unitPriceMinor,
+                    lineTotalMinor = line.lineTotalMinor,
+                )
+            },
+        )
+    }
+
+    private fun buildPersistedCreateIntent(
+        decoded: InvoiceV2Codec.DecodedParent.V2Active,
+        assembled: Invoice,
+    ): NormalizedInvoiceCreateIntent? {
+        val totalMinor = assembled.amountMinor ?: return null
+        if (assembled.lineItems.size != decoded.itemCount) return null
+        val orderedLines = ArrayList<NormalizedLineIntent>(decoded.itemCount)
+        for (slot in 0 until decoded.itemCount) {
+            val item = assembled.lineItems[slot]
+            if (item.slot != slot) return null
+            val category = InvoiceCategory.fromWireStrict(item.category) ?: return null
+            val unitPriceMinor = item.unitPriceMinor ?: return null
+            val lineTotalMinor = item.lineTotalMinor ?: return null
+            orderedLines.add(
+                NormalizedLineIntent(
+                    slot = slot,
+                    name = item.name,
+                    category = category,
+                    quantity = item.quantity,
+                    unitPriceMinor = unitPriceMinor,
+                    lineTotalMinor = lineTotalMinor,
+                )
+            )
+        }
+        val persistedCustomLabel = if (decoded.currencyCode == InvoiceCurrencyCode.CUSTOM) {
+            decoded.customCurrencyLabel?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val persistedReceiptUri = if (decoded.hasReceiptPhoto) {
+            decoded.receiptPhotoUri?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val persistedNotes = decoded.notes?.trim()?.takeIf { it.isNotEmpty() }
+        return NormalizedInvoiceCreateIntent(
+            invoiceDateMs = decoded.invoiceDateMs,
+            currencyCode = decoded.currencyCode,
+            customCurrencyLabel = persistedCustomLabel,
+            hasReceiptPhoto = decoded.hasReceiptPhoto,
+            receiptPhotoUri = persistedReceiptUri,
+            notes = persistedNotes,
+            amountMinor = totalMinor,
+            lineItems = orderedLines,
+        )
+    }
+
     suspend fun addInvoice(
         userId: String,
         title: String,
@@ -544,6 +797,7 @@ class FawateeriRepository internal constructor(
                 notes = notes,
             )
             val validatedLines = InvoiceV2Codec.validateLineItemsForV2Write(validated.lineItems)
+            val expectedIntent = normalizeCreateIntent(validated, validatedLines)
 
             val invoiceId = if (pendingInvoiceId != null) {
                 require(InvoiceV2Codec.isValidId(pendingInvoiceId)) { "Invalid pendingInvoiceId" }
@@ -554,31 +808,77 @@ class FawateeriRepository internal constructor(
             require(InvoiceV2Codec.isValidId(invoiceId)) { "Generated invoice ID invalid" }
             docPath = "users/$uid/invoices/$invoiceId"
 
-            // Reconcile pending create identity before issuing a retry write to prevent duplicates.
+            // Reconcile pending create identity strictly against authoritative server state
+            // before issuing a retry write to prevent duplicates or false success on altered intent.
             if (pendingInvoiceId != null) {
-                val existingParent = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                requireUserId(uid)
+                val parentLookup = invoiceDataSource.getInvoiceParentResult(uid, invoiceId, fromServer = true)
+                requireUserId(uid)
+                if (parentLookup.isFromCache || parentLookup.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException(
+                        "تعذر التحقق من حالة حفظ الفاتورة على الخادم؛ تحقق من الاتصال وحاول مرة أخرى."
+                    )
+                }
+                val existingParent = parentLookup.document
                 if (existingParent != null) {
+                    if (existingParent.isFromCache || existingParent.hasPendingWrites) {
+                        throw InvoiceAuthoritativeReadException(
+                            "تعذر التحقق من حالة حفظ الفاتورة على الخادم؛ تحقق من الاتصال وحاول مرة أخرى."
+                        )
+                    }
                     parentDocsReadCount.incrementAndGet()
-                    val decoded = InvoiceV2Codec.decodeParentDocument(existingParent.id, existingParent.data, uid)
-                    if (decoded is InvoiceV2Codec.DecodedParent.V2Active &&
-                        decoded.revision == 1 &&
-                        decoded.itemCount == validatedLines.size &&
-                        decoded.invoiceDateMs == validated.invoiceDateMs &&
-                        decoded.currencyCode == validated.currencyCode &&
-                        decoded.customCurrencyLabel == validated.customCurrencyLabel
-                    ) {
-                        val existingRows = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
-                        childDocsReadCount.addAndGet(existingRows.documents.size.toLong())
-                        val asm = InvoiceV2Codec.assembleV2Invoice(decoded, existingRows.documents, uid)
-                        if (asm is InvoiceV2Codec.AssembleV2Result.Success &&
-                            asm.invoice.amountMinor == validated.amountMinor &&
-                            asm.invoice.lineItems.size == validatedLines.size
-                        ) {
+                    when (val decoded = InvoiceV2Codec.decodeParentDocument(existingParent.id, existingParent.data, uid)) {
+                        is InvoiceV2Codec.DecodedParent.Invalid -> {
+                            throw InvoiceDataIntegrityException(decoded.invoiceId, decoded.reason)
+                        }
+                        is InvoiceV2Codec.DecodedParent.V2DeletedTombstone,
+                        is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                            throw InvoiceConflictException(
+                                "تم حفظ فاتورة مسبقاً بنفس العملية وتغيّرت حالتها؛ افتح السجل المحفوظ أو ابدأ فاتورة جديدة."
+                            )
+                        }
+                        is InvoiceV2Codec.DecodedParent.V2Active -> {
+                            if (decoded.userId != uid || decoded.invoiceId != invoiceId || decoded.revision != 1) {
+                                throw InvoiceConflictException(
+                                    "تم حفظ فاتورة مسبقاً بنفس العملية وتغيّر إصدارها؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة."
+                                )
+                            }
+                            val existingRows = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
                             requireUserId(uid)
-                            return Result.success(invoiceId)
+                            if (existingRows.isFromCache ||
+                                existingRows.hasPendingWrites ||
+                                existingRows.documents.any { it.isFromCache || it.hasPendingWrites }
+                            ) {
+                                throw InvoiceAuthoritativeReadException(
+                                    "تعذر التحقق من بنود الفاتورة المحفوظة على الخادم؛ حاول مرة أخرى."
+                                )
+                            }
+                            childDocsReadCount.addAndGet(existingRows.documents.size.toLong())
+                            when (val asm = InvoiceV2Codec.assembleV2Invoice(decoded, existingRows.documents, uid)) {
+                                is InvoiceV2Codec.AssembleV2Result.Corrupt -> {
+                                    throw InvoiceDataIntegrityException(asm.invoiceId, asm.reason)
+                                }
+                                is InvoiceV2Codec.AssembleV2Result.RevisionMismatch -> {
+                                    throw InvoiceAuthoritativeReadException(
+                                        "بنود الفاتورة قيد المزامنة على الخادم؛ حاول مرة أخرى."
+                                    )
+                                }
+                                is InvoiceV2Codec.AssembleV2Result.Success -> {
+                                    val persistedIntent = buildPersistedCreateIntent(decoded, asm.invoice)
+                                        ?: throw InvoiceDataIntegrityException(invoiceId, "incomplete_persisted_intent")
+                                    if (decoded.itemCount == expectedIntent.lineItems.size &&
+                                        persistedIntent == expectedIntent
+                                    ) {
+                                        requireUserId(uid)
+                                        return Result.success(invoiceId)
+                                    }
+                                    throw InvoiceConflictException(
+                                        "تم حفظ الفاتورة مسبقاً ببيانات مختلفة عن المسودة الحالية؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة."
+                                    )
+                                }
+                            }
                         }
                     }
-                    throw InvoiceConflictException("تم حفظ هذه الفاتورة مسبقاً أو تغيّرت حالتها")
                 }
             }
 
@@ -668,8 +968,16 @@ class FawateeriRepository internal constructor(
             val validatedLines = InvoiceV2Codec.validateLineItemsForV2Write(validated.lineItems)
 
             val resolvedBase = editBase ?: run {
-                val rawParent = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                val parentLookup = invoiceDataSource.getInvoiceParentResult(uid, invoiceId, fromServer = true)
+                requireUserId(uid)
+                if (parentLookup.isFromCache || parentLookup.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException("تعذر التحقق من أحدث إصدار للفاتورة على الخادم؛ حاول مرة أخرى.")
+                }
+                val rawParent = parentLookup.document
                     ?: throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها")
+                if (rawParent.isFromCache || rawParent.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException("تعذر التحقق من أحدث إصدار للفاتورة على الخادم؛ حاول مرة أخرى.")
+                }
                 parentDocsReadCount.incrementAndGet()
                 when (val decoded = InvoiceV2Codec.decodeParentDocument(rawParent.id, rawParent.data, uid)) {
                     is InvoiceV2Codec.DecodedParent.V2Active -> InvoiceEditBase(
@@ -692,8 +1000,16 @@ class FawateeriRepository internal constructor(
                 InvoiceStorageFormat.V2_SUBCOLLECTION -> {
                     val expectedBaseRev = resolvedBase.baseRevision
                         ?: throw InvoiceConflictException("بيانات إصدار الفاتورة غير متوفرة")
-                    val currentRaw = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+                    val currentLookup = invoiceDataSource.getInvoiceParentResult(uid, invoiceId, fromServer = true)
+                    requireUserId(uid)
+                    if (currentLookup.isFromCache || currentLookup.hasPendingWrites) {
+                        throw InvoiceAuthoritativeReadException("تعذر التحقق من أحدث إصدار للفاتورة على الخادم؛ حاول مرة أخرى.")
+                    }
+                    val currentRaw = currentLookup.document
                         ?: throw InvoiceConflictException("تم حذف الفاتورة من جلسة أخرى")
+                    if (currentRaw.isFromCache || currentRaw.hasPendingWrites) {
+                        throw InvoiceAuthoritativeReadException("تعذر التحقق من أحدث إصدار للفاتورة على الخادم؛ حاول مرة أخرى.")
+                    }
                     parentDocsReadCount.incrementAndGet()
                     val currentDecoded = InvoiceV2Codec.decodeParentDocument(currentRaw.id, currentRaw.data, uid)
                     if (currentDecoded !is InvoiceV2Codec.DecodedParent.V2Active) {
@@ -704,6 +1020,13 @@ class FawateeriRepository internal constructor(
                     }
 
                     val existingChildrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                    requireUserId(uid)
+                    if (existingChildrenSnap.isFromCache ||
+                        existingChildrenSnap.hasPendingWrites ||
+                        existingChildrenSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+                    ) {
+                        throw InvoiceAuthoritativeReadException("تعذر التحقق من بنود الفاتورة على الخادم؛ حاول مرة أخرى.")
+                    }
                     childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
 
                     val nextRevision = try {
@@ -840,8 +1163,16 @@ class FawateeriRepository internal constructor(
                 require(editBase.invoiceId == invoiceId) { "editBase invoiceId mismatch" }
             }
 
-            val currentRaw = invoiceDataSource.getInvoiceParent(uid, invoiceId, fromServer = true)
+            val currentLookup = invoiceDataSource.getInvoiceParentResult(uid, invoiceId, fromServer = true)
+            requireUserId(uid)
+            if (currentLookup.isFromCache || currentLookup.hasPendingWrites) {
+                throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة الفاتورة على الخادم قبل الحذف؛ حاول مرة أخرى.")
+            }
+            val currentRaw = currentLookup.document
                 ?: throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها مسبقاً")
+            if (currentRaw.isFromCache || currentRaw.hasPendingWrites) {
+                throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة الفاتورة على الخادم قبل الحذف؛ حاول مرة أخرى.")
+            }
             parentDocsReadCount.incrementAndGet()
 
             when (val decoded = InvoiceV2Codec.decodeParentDocument(currentRaw.id, currentRaw.data, uid)) {
@@ -854,6 +1185,13 @@ class FawateeriRepository internal constructor(
                         }
                     }
                     val existingChildrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                    requireUserId(uid)
+                    if (existingChildrenSnap.isFromCache ||
+                        existingChildrenSnap.hasPendingWrites ||
+                        existingChildrenSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+                    ) {
+                        throw InvoiceAuthoritativeReadException("تعذر التحقق من بنود الفاتورة على الخادم قبل الحذف؛ حاول مرة أخرى.")
+                    }
                     childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
 
                     val nextRevision = try {

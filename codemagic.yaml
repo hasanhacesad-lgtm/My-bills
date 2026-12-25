@@ -187,21 +187,26 @@ workflows:
               )
               sys.exit(1)
 
-          oauth_clients = matching_client.get("oauth_client") or []
-          other_oauth = ((matching_client.get("services") or {}).get("appinvite_service") or {}).get(
-              "other_platform_oauth_client"
-          ) or []
-          all_oauth = list(oauth_clients) + list(other_oauth)
+          oauth_clients = matching_client.get("oauth_client")
+          if (
+              not isinstance(oauth_clients, list)
+              or not oauth_clients
+              or not all(isinstance(entry, dict) for entry in oauth_clients)
+          ):
+              sys.stderr.write(
+                  "ERROR: google-services.json matching Android client has a missing, empty, or malformed direct oauth_client array; other_platform_oauth_client is not accepted for R.string.default_web_client_id.\n"
+              )
+              sys.exit(1)
           has_web_client = any(
-              isinstance(entry, dict)
+              type(entry.get("client_type")) is int
               and entry.get("client_type") == 3
               and isinstance(entry.get("client_id"), str)
               and bool(entry.get("client_id").strip())
-              for entry in all_oauth
+              for entry in oauth_clients
           )
           if not has_web_client:
               sys.stderr.write(
-                  "ERROR: google-services.json is missing an OAuth web client (client_type 3) required for R.string.default_web_client_id.\n"
+                  "ERROR: google-services.json matching Android client is missing a direct oauth_client entry with integer client_type 3 and nonblank client_id required for R.string.default_web_client_id (other_platform_oauth_client is not accepted).\n"
               )
               sys.exit(1)
 
@@ -544,21 +549,26 @@ workflows:
               )
               sys.exit(1)
 
-          oauth_clients = matching_client.get("oauth_client") or []
-          other_oauth = ((matching_client.get("services") or {}).get("appinvite_service") or {}).get(
-              "other_platform_oauth_client"
-          ) or []
-          all_oauth = list(oauth_clients) + list(other_oauth)
+          oauth_clients = matching_client.get("oauth_client")
+          if (
+              not isinstance(oauth_clients, list)
+              or not oauth_clients
+              or not all(isinstance(entry, dict) for entry in oauth_clients)
+          ):
+              sys.stderr.write(
+                  "ERROR: google-services.json matching Android client has a missing, empty, or malformed direct oauth_client array; other_platform_oauth_client is not accepted for R.string.default_web_client_id.\n"
+              )
+              sys.exit(1)
           has_web_client = any(
-              isinstance(entry, dict)
+              type(entry.get("client_type")) is int
               and entry.get("client_type") == 3
               and isinstance(entry.get("client_id"), str)
               and bool(entry.get("client_id").strip())
-              for entry in all_oauth
+              for entry in oauth_clients
           )
           if not has_web_client:
               sys.stderr.write(
-                  "ERROR: google-services.json is missing an OAuth web client (client_type 3) required for R.string.default_web_client_id.\n"
+                  "ERROR: google-services.json matching Android client is missing a direct oauth_client entry with integer client_type 3 and nonblank client_id required for R.string.default_web_client_id (other_platform_oauth_client is not accepted).\n"
               )
               sys.exit(1)
 

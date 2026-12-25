@@ -1,0 +1,52 @@
+# My-bills — Codemagic Firebase Preflight H1 — Execution Contract v1.0
+Issued: 2026-12-25 14:12 TRT (UTC+03:00)
+
+## 1. Exact baseline and scope
+
+Repository: hasanhacesad-lgtm/My-bills
+Branch: main
+Approved base commit: 865baf1870ca2978d43f733e9a3b1b3e939f6a71
+
+The previous CI setup is complete and synchronized. Do not restart it. The only authorized edit is codemagic.yaml, restricted to the two embedded Python OAuth web-client validation blocks (baseline lines 190–203 and 547–560, in the Debug and Release workflows respectively).
+
+Pre-edit raw-byte SHA-256 of codemagic.yaml:
+c56f9bc18a1a950e0efed0ce1bfe858bcdc8d2f9e04c8b32f1ff073e1a282e9a
+
+Verify this hash and baseline before making edits. If the checkout is an export without .git, verify the raw file hash and disclose NO_GIT_DIR. Stop on mismatch. Snapshot an inventory and raw-byte hashes of tracked/project source files before and after; demonstrate that only codemagic.yaml changed. Do not reformat the entire YAML.
+
+## 2. Confirmed defect and correction
+
+Both workflows validate the Android client matching applicationId com.aistudio.fawateeri.kzmpxr. They combine the client's direct oauth_client array with services.appinvite_service.other_platform_oauth_client and accept a type-3 web OAuth client from either location.
+
+Independent review reproduced the false positive with synthetic input: a type-3 web OAuth client present only in other_platform_oauth_client passed the preflight and wrote app/google-services.json. However, the Google services Gradle plugin generates R.string.default_web_client_id from the matching Android client's direct oauth_client array (client_type == 3). The source GoogleAuthHelper.kt requires this resource.
+
+Official reference:
+https://firebase.google.com/docs/android/google-services-plugin-and-file
+
+In BOTH workflows, require an actual nonblank string client_id of integer client_type 3 in the direct oauth_client array of the matching Android client. Do not accept the other_platform_oauth_client list as a substitute. Reject absent, empty, malformed or wrong-type direct lists with a clear error before writing the restored config. Keep the two validation paths equivalent. Preserve existing JSON/package/project ID/named Firestore database validation and secret non-disclosure. No synthetic Firebase configuration may enter the app or the repository.
+
+## 3. Targeted verification only
+
+Extract and execute the actual embedded Firebase validation Python block from each updated workflow in fresh isolated temporary fixture directories, using synthetic base64 JSON, a synthetic named-Firestore XML fixture and the expected application ID. No live Firebase connection, real credentials, application build or test-suite run.
+
+For each workflow verify:
+A. Matching package with nonblank direct type-3 web client => exit 0 and restored bytes identical to input.
+B. Type-3 web client only under other_platform_oauth_client => nonzero exit, explicit direct OAuth error, no restored file.
+C. Missing, empty, wrong-type or blank direct web client => nonzero exit and no restored file.
+D. Web client under an Android client for a different package => rejection, no restored file.
+E. Valid direct web client plus unrelated other-platform entries => exit 0, bytes identical.
+F. Invalid JSON or nonmatching application ID => existing rejection preserved.
+
+Check YAML parsing, shell syntax (bash -n) for both affected workflow steps, and Python compilation of the actual embedded blocks. Check the scoped diff. Report exact commands, exit codes and per-case outcomes. Delete temporary synthetic fixtures. Do not repeat the previous wrapper audit or rerun unrelated Gradle tasks.
+
+## 4. Strict prohibitions
+
+No other source, resource, Gradle, wrapper, signing, workflow, version, Firestore, authentication, dependency or SDK changes. Preserve environment group names, build commands, artifacts, Mac mini M2 and Java 21. No credential disclosure, Git writes, remote CI launches, APK builds, Firebase deployments or live database writes.
+
+## 5. Mandatory delivery
+
+Respond in English. Deliver the complete English Markdown report as a downloadable .md file in AI Studio Artifacts:
+
+My-Bills-Codemagic-Firebase-Preflight-H1-Report.md
+
+Include baseline, pre/post raw SHA-256, exact changed line ranges, unchanged file count/inventory, all targeted fixture results, syntax checks and any unresolved limitations. Explicitly state that there has been no Codemagic build or on-device Firebase verification. A chat-only report is not sufficient. Stop immediately after the narrow correction and evidence delivery. Await owner review.

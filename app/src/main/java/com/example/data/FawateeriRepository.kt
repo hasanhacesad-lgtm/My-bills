@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import java.util.Calendar
 
 class FawateeriRepository(
     private val db: FirebaseFirestore,
@@ -128,145 +127,9 @@ class FawateeriRepository(
                 return Result.success(Unit)
             }
 
-            // Initialize first-time user workspace with starter records faithfully matching the Stitch design
-            val batch = db.batch()
-            val profilePayload = mapOf(
-                "userId" to uid,
-                "selectedPeriod" to CyclePeriod.MONTHLY.wireValue,
-                "seededDefaults" to true,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
-            )
-            batch.set(profileRef, profilePayload)
-
-            val now = System.currentTimeMillis()
-            val oneHour = 3_600_000L
-            val oneDay = 86_400_000L
-
-            val starterInvoices = listOf(
-                mapOf(
-                    "userId" to uid,
-                    "title" to "خبز، صابون، قهوة",
-                    "amount" to 100.0,
-                    "categories" to listOf(
-                        InvoiceCategory.GROCERIES.wireValue,
-                        InvoiceCategory.CLEANING.wireValue,
-                    ),
-                    "hasReceiptPhoto" to false,
-                    "invoiceDateMs" to (now - oneHour),
-                    "lineItems" to listOf(
-                        InvoiceLineItem("خبز", 20.0, InvoiceCategory.GROCERIES.wireValue).toMap(),
-                        InvoiceLineItem("صابون", 35.0, InvoiceCategory.CLEANING.wireValue).toMap(),
-                        InvoiceLineItem("قهوة", 45.0, InvoiceCategory.GROCERIES.wireValue).toMap(),
-                    ),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "title" to "بطاقة مترو، تاكسي",
-                    "amount" to 85.0,
-                    "categories" to listOf(InvoiceCategory.TRANSPORT.wireValue),
-                    "hasReceiptPhoto" to true,
-                    "invoiceDateMs" to (now - 3 * oneHour),
-                    "notes" to "مواصلات العمل اليومية",
-                    "lineItems" to listOf(
-                        InvoiceLineItem("بطاقة مترو", 35.0, InvoiceCategory.TRANSPORT.wireValue).toMap(),
-                        InvoiceLineItem("تاكسي", 50.0, InvoiceCategory.TRANSPORT.wireValue).toMap(),
-                    ),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "title" to "خضار، فواكه، حليب، جبن",
-                    "amount" to 240.5,
-                    "categories" to listOf(InvoiceCategory.GROCERIES.wireValue),
-                    "hasReceiptPhoto" to false,
-                    "invoiceDateMs" to (now - oneDay - oneHour),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "title" to "اشتراك إنترنت، شحن رصيد",
-                    "amount" to 320.0,
-                    "categories" to listOf(InvoiceCategory.SERVICES.wireValue),
-                    "hasReceiptPhoto" to false,
-                    "invoiceDateMs" to (now - oneDay - 4 * oneHour),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-                mapOf(
-                    "userId" to uid,
-                    "title" to "سائل جلي، مناديل، معطر",
-                    "amount" to 165.0,
-                    "categories" to listOf(InvoiceCategory.CLEANING.wireValue),
-                    "hasReceiptPhoto" to false,
-                    "invoiceDateMs" to (now - 3 * oneDay),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                ),
-            )
-
-            val invoicesCol = profileRef.collection("invoices")
-            starterInvoices.forEach { payload ->
-                batch.set(invoicesCol.document(), payload)
-            }
-
-            // Starter Monthly & Weekly Income Series matching Stitch income chart
-            val cal = Calendar.getInstance()
-            val monthlyRecords = listOf(
-                Triple("سبتمبر", 8400.0, 90),
-                Triple("أكتوبر", 8900.0, 60),
-                Triple("نوفمبر", 9200.0, 30),
-                Triple("ديسمبر", 10000.0, 0),
-            )
-            val incomesCol = profileRef.collection("incomes")
-            monthlyRecords.forEachIndexed { idx, (label, amt, daysAgo) ->
-                val ts = cal.timeInMillis - daysAgo * oneDay + idx * 1000L
-                val payload = mapOf(
-                    "userId" to uid,
-                    "amount" to amt,
-                    "periodType" to CyclePeriod.MONTHLY.wireValue,
-                    "cycleLabel" to label,
-                    "cycleStartLabel" to "١ $label",
-                    "source" to "الدخل الشهري",
-                    "recordedAtMs" to ts,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                batch.set(incomesCol.document(), payload)
-            }
-
-            val weeklyRecords = listOf(
-                Triple("الأسبوع ١", 2100.0, 21),
-                Triple("الأسبوع ٢", 2250.0, 14),
-                Triple("الأسبوع ٣", 2350.0, 7),
-                Triple("الحالي", 2500.0, 0),
-            )
-            weeklyRecords.forEachIndexed { idx, (label, amt, daysAgo) ->
-                val ts = cal.timeInMillis - daysAgo * oneDay + idx * 1000L
-                val startLabel = if (idx == 3) {
-                    FawateeriFormatters.currentWeekStartArabic()
-                } else {
-                    FawateeriFormatters.formatArabicDayMonth(ts - 6 * oneDay)
-                }
-                val payload = mapOf(
-                    "userId" to uid,
-                    "amount" to amt,
-                    "periodType" to CyclePeriod.WEEKLY.wireValue,
-                    "cycleLabel" to label,
-                    "cycleStartLabel" to startLabel,
-                    "source" to "الدخل الأسبوعي",
-                    "recordedAtMs" to ts,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                batch.set(incomesCol.document(), payload)
-            }
-
-            batch.commit().await()
+            // Initialize first-time user workspace with profile document ONLY (zero starter invoices/incomes).
+            // Existing user records for already-initialized profiles are left untouched.
+            profileRef.set(buildInitialProfilePayload(uid)).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -274,6 +137,16 @@ class FawateeriRepository(
             handleFirestoreError(e, OperationType.WRITE, profilePath)
             Result.failure(e)
         }
+    }
+
+    companion object {
+        fun buildInitialProfilePayload(uid: String): Map<String, Any> = mapOf(
+            "userId" to uid,
+            "selectedPeriod" to CyclePeriod.MONTHLY.wireValue,
+            "seededDefaults" to false,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
     }
 
     suspend fun updateSelectedPeriod(userId: String, period: CyclePeriod): Result<Unit> {
@@ -306,29 +179,37 @@ class FawateeriRepository(
         notes: String?,
         lineItems: List<InvoiceLineItem>,
         invoiceDateMs: Long = System.currentTimeMillis(),
+        currencyCode: InvoiceCurrencyCode = InvoiceCurrencyCode.TRY,
+        customCurrencyLabel: String? = null,
     ): Result<Unit> {
         var docPath = "users/$userId/invoices"
         return try {
             val uid = requireUserId(userId)
-            val cleanTitle = title.trim().take(150)
-            require(cleanTitle.isNotEmpty()) { "Title cannot be empty" }
-            require(amount > 0.0 && amount <= 100_000_000.0) { "Amount out of bounds" }
-            val cleanCategories = categories.distinct().take(5).map { it.wireValue }
-            require(cleanCategories.isNotEmpty()) { "At least one category required" }
+            val validated = InvoiceDraftLogic.validateSnapshotForPersistence(
+                title = title,
+                amount = amount,
+                categories = categories,
+                lineItems = lineItems,
+                currencyCode = currencyCode,
+                customCurrencyLabel = customCurrencyLabel,
+                invoiceDateMs = invoiceDateMs,
+            )
 
             val docRef = db.collection("users").document(uid).collection("invoices").document()
             docPath = docRef.path
 
             val rawPayload = mutableMapOf<String, Any?>(
                 "userId" to uid,
-                "title" to cleanTitle,
-                "amount" to amount,
-                "categories" to cleanCategories,
+                "title" to validated.title,
+                "amount" to validated.amount,
+                "categories" to validated.categories.map { it.wireValue },
                 "hasReceiptPhoto" to hasReceiptPhoto,
-                "invoiceDateMs" to invoiceDateMs,
+                "invoiceDateMs" to validated.invoiceDateMs,
                 "notes" to notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() },
-                "receiptPhotoUri" to receiptPhotoUri?.trim()?.take(1000)?.takeIf { it.isNotEmpty() },
-                "lineItems" to lineItems.take(30).map { it.toMap() }.takeIf { it.isNotEmpty() },
+                "receiptPhotoUri" to if (hasReceiptPhoto) receiptPhotoUri?.trim()?.take(1000)?.takeIf { it.isNotEmpty() } else null,
+                "lineItems" to validated.lineItems.map { it.toMap() }.takeIf { it.isNotEmpty() },
+                "currencyCode" to validated.currencyCode.wireValue,
+                "customCurrencyLabel" to validated.customCurrencyLabel,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -355,30 +236,38 @@ class FawateeriRepository(
         notes: String?,
         lineItems: List<InvoiceLineItem>,
         invoiceDateMs: Long,
+        currencyCode: InvoiceCurrencyCode = InvoiceCurrencyCode.TRY,
+        customCurrencyLabel: String? = null,
     ): Result<Unit> {
         var docPath = "users/$userId/invoices/$invoiceId"
         return try {
             val uid = requireUserId(userId)
             require(invoiceId.isNotBlank()) { "Invoice ID cannot be blank" }
-            val cleanTitle = title.trim().take(150)
-            require(cleanTitle.isNotEmpty()) { "Title cannot be empty" }
-            require(amount > 0.0 && amount <= 100_000_000.0) { "Amount out of bounds" }
-            val cleanCategories = categories.distinct().take(5).map { it.wireValue }
-            require(cleanCategories.isNotEmpty()) { "At least one category required" }
+            val validated = InvoiceDraftLogic.validateSnapshotForPersistence(
+                title = title,
+                amount = amount,
+                categories = categories,
+                lineItems = lineItems,
+                currencyCode = currencyCode,
+                customCurrencyLabel = customCurrencyLabel,
+                invoiceDateMs = invoiceDateMs,
+            )
 
             val docRef = db.collection("users").document(uid)
                 .collection("invoices").document(invoiceId)
             docPath = docRef.path
 
             val updateMap = mutableMapOf<String, Any?>(
-                "title" to cleanTitle,
-                "amount" to amount,
-                "categories" to cleanCategories,
+                "title" to validated.title,
+                "amount" to validated.amount,
+                "categories" to validated.categories.map { it.wireValue },
                 "hasReceiptPhoto" to hasReceiptPhoto,
-                "invoiceDateMs" to invoiceDateMs,
-                "notes" to notes?.trim()?.take(500),
-                "receiptPhotoUri" to receiptPhotoUri?.trim()?.take(1000),
-                "lineItems" to lineItems.take(30).map { it.toMap() },
+                "invoiceDateMs" to validated.invoiceDateMs,
+                "notes" to notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() },
+                "receiptPhotoUri" to if (hasReceiptPhoto) receiptPhotoUri?.trim()?.take(1000)?.takeIf { it.isNotEmpty() } else null,
+                "lineItems" to validated.lineItems.map { it.toMap() },
+                "currencyCode" to validated.currencyCode.wireValue,
+                "customCurrencyLabel" to validated.customCurrencyLabel,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
             docRef.update(updateMap).await()

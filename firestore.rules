@@ -34,6 +34,35 @@ service cloud.firestore {
              period in ['MONTHLY', 'WEEKLY'];
     }
 
+    function isValidCurrencyFields(data) {
+      return (!('currencyCode' in data) || data.currencyCode == null)
+        ? (!('customCurrencyLabel' in data) || data.customCurrencyLabel == null)
+        : (data.currencyCode is string &&
+           data.currencyCode in ['TRY', 'USD', 'EUR', 'CUSTOM'] &&
+           (data.currencyCode == 'CUSTOM'
+             ? ('customCurrencyLabel' in data &&
+                data.customCurrencyLabel is string &&
+                data.customCurrencyLabel.size() >= 1 &&
+                data.customCurrencyLabel.size() <= 10 &&
+                data.customCurrencyLabel.trim().size() >= 1 &&
+                data.customCurrencyLabel.matches('^[^\\x00-\\x1F\\x7F]+$'))
+             : (!('customCurrencyLabel' in data) || data.customCurrencyLabel == null)));
+    }
+
+    function isValidLineItemEntry(item) {
+      return item is map &&
+             item.name is string &&
+             item.name.size() >= 1 &&
+             item.name.size() <= 80 &&
+             item.price is number &&
+             item.price > 0 &&
+             item.price <= 100000000 &&
+             item.category is string &&
+             item.category in ['GROCERIES', 'CLEANING', 'TRANSPORT', 'SERVICES', 'CLOTHING_SHOES', 'OTHER'] &&
+             (!('quantity' in item) || (item.quantity is int && item.quantity >= 1 && item.quantity <= 999999)) &&
+             (!('unitPrice' in item) || item.unitPrice == null || (item.unitPrice is number && item.unitPrice > 0 && item.unitPrice <= 100000000));
+    }
+
     // Validation Helper: UserProfile
     function isValidUserProfile(data) {
       return data.userId is string &&
@@ -62,7 +91,8 @@ service cloud.firestore {
              data.amount <= 100000000 &&
              data.categories is list &&
              data.categories.size() >= 1 &&
-             data.categories.size() <= 5 &&
+             data.categories.size() <= 6 &&
+             data.categories.hasOnly(['GROCERIES', 'CLEANING', 'TRANSPORT', 'SERVICES', 'CLOTHING_SHOES', 'OTHER']) &&
              data.categories[0] is string &&
              data.categories[0].size() >= 1 &&
              data.categories[0].size() <= 30 &&
@@ -70,9 +100,10 @@ service cloud.firestore {
              data.invoiceDateMs is int &&
              data.invoiceDateMs > 0 &&
              data.invoiceDateMs <= 4102444800000 &&
+             isValidCurrencyFields(data) &&
              (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 500)) &&
              (!('receiptPhotoUri' in data) || data.receiptPhotoUri == null || (data.receiptPhotoUri is string && data.receiptPhotoUri.size() <= 1000)) &&
-             (!('lineItems' in data) || data.lineItems == null || (data.lineItems is list && data.lineItems.size() <= 30 && (data.lineItems.size() == 0 || data.lineItems[0] is map))) &&
+             (!('lineItems' in data) || data.lineItems == null || (data.lineItems is list && data.lineItems.size() <= 30 && (data.lineItems.size() == 0 || isValidLineItemEntry(data.lineItems[0])))) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -133,7 +164,7 @@ service cloud.firestore {
                          isValidId(userId) &&
                          isValidId(invoiceId) &&
                          incoming().keys().hasAll(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'notes', 'receiptPhotoUri', 'lineItems', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'amount', 'categories', 'hasReceiptPhoto', 'invoiceDateMs', 'notes', 'receiptPhotoUri', 'lineItems', 'currencyCode', 'customCurrencyLabel', 'createdAt', 'updatedAt']) &&
                          isValidInvoice(incoming());
 
         allow update: if isOwner(userId) &&
@@ -151,6 +182,8 @@ service cloud.firestore {
                            'notes',
                            'receiptPhotoUri',
                            'lineItems',
+                           'currencyCode',
+                           'customCurrencyLabel',
                            'updatedAt'
                          ]);
 

@@ -281,6 +281,206 @@ test("Invoices: owner CRUD, Kotlin-mirrored queries, optional fields, and securi
   );
 });
 
+test("Invoices: 6 categories allowed, 7 denied, 31 rows denied, currency validation, and cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  const allSixCategories = [
+    "GROCERIES",
+    "CLEANING",
+    "TRANSPORT",
+    "SERVICES",
+    "CLOTHING_SHOES",
+    "OTHER",
+  ];
+
+  // 6 valid categories (including CLOTHING_SHOES) + quantity/unitPrice + TRY currency succeeds
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_6_cats")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        categories: allSixCategories,
+        currencyCode: "TRY",
+        lineItems: [
+          {
+            name: "معطف شتوي",
+            price: 600.0,
+            category: "CLOTHING_SHOES",
+            quantity: 2,
+            unitPrice: 300.0,
+          },
+        ],
+      })
+  );
+
+  // 7 categories denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_7_cats")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        categories: [...allSixCategories, "GROCERIES"],
+      })
+  );
+
+  // Unknown category denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_unknown_cat")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        categories: ["HEALTHCARE"],
+      })
+  );
+
+  // 30 lineItems allowed, 31 lineItems denied
+  const thirtyRows = Array.from({ length: 30 }, (_, idx) => ({
+    name: `منتج ${idx + 1}`,
+    price: 10.0,
+    category: "GROCERIES",
+    quantity: 1,
+    unitPrice: 10.0,
+  }));
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_30_rows")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        amount: 300.0,
+        categories: ["GROCERIES"],
+        lineItems: thirtyRows,
+      })
+  );
+
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_31_rows")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        amount: 310.0,
+        categories: ["GROCERIES"],
+        lineItems: [
+          ...thirtyRows,
+          { name: "منتج 31", price: 10.0, category: "GROCERIES", quantity: 1, unitPrice: 10.0 },
+        ],
+      })
+  );
+
+  // USD & EUR without customCurrencyLabel succeed
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_usd")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        currencyCode: "USD",
+      })
+  );
+
+  // CUSTOM with valid bounded customCurrencyLabel succeeds
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_custom_ok")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        currencyCode: "CUSTOM",
+        customCurrencyLabel: "د.أ",
+      })
+  );
+
+  // CUSTOM missing or blank or >10 char label denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_custom_missing")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        currencyCode: "CUSTOM",
+      })
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_custom_long")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        currencyCode: "CUSTOM",
+        customCurrencyLabel: "12345678901",
+      })
+  );
+
+  // Standard currency with customCurrencyLabel denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_usd_with_custom")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        currencyCode: "USD",
+        customCurrencyLabel: "USDX",
+      })
+  );
+
+  // Unknown currencyCode denied
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_bad_currency")
+      .set({
+        ...validInvoicePayload(ALICE_UID, created),
+        currencyCode: "GBP",
+      })
+  );
+
+  // Cross-user create and update denied
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_bob_attempt")
+      .set(validInvoicePayload(ALICE_UID, created))
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("invoices")
+      .doc("inv_6_cats")
+      .update({ amount: 999.0, updatedAt: new Date(Date.now() - 500) })
+  );
+});
+
 test("Incomes: owner CRUD, list query, periodType validation, and cross-user isolation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();

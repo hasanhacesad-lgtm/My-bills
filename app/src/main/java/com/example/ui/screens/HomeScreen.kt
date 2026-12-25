@@ -24,13 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -52,12 +46,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CyclePeriod
+import com.example.data.DashboardData
+import com.example.data.FawateeriFormatters
 import com.example.data.Invoice
 import com.example.data.InvoiceSortOrder
-import com.example.ui.DashboardData
 import com.example.ui.components.BalanceIncomeCarousel
 import com.example.ui.components.CircularHeaderIconButton
 import com.example.ui.components.InvoiceListCard
+import com.example.ui.components.StitchIcons
 import com.example.ui.theme.FawateeriThemeExtras
 
 @Composable
@@ -73,7 +69,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val extras = FawateeriThemeExtras.colors
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchExpanded by rememberSaveable { mutableStateOf(data.searchQuery.isNotEmpty()) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var accountMenuExpanded by remember { mutableStateOf(false) }
 
@@ -89,7 +85,7 @@ fun HomeScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // Header + Collapsible Search Field
+        // Header + Collapsible Search Field matching Stitch home/code.html
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -118,7 +114,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         CircularHeaderIconButton(
-                            icon = Icons.Rounded.Search,
+                            icon = StitchIcons.Search,
                             contentDescription = stringResource(R.string.search_button_cd),
                             onClick = {
                                 searchExpanded = !searchExpanded
@@ -202,7 +198,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Search,
+                                imageVector = StitchIcons.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
@@ -234,7 +230,7 @@ fun HomeScreen(
                                     modifier = Modifier.testTag("clear_search_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Close,
+                                        imageVector = StitchIcons.Close,
                                         contentDescription = stringResource(R.string.clear_search_cd),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
@@ -256,15 +252,9 @@ fun HomeScreen(
             )
         }
 
-        // Recent Invoices Header
+        // Recent Invoices Header ("أحدث الفواتير" + count below + sort button on physical left)
         item(key = "recent_header") {
-            val count = data.filteredInvoices.size
-            val countLabel = when {
-                count == 1 -> stringResource(R.string.invoice_count_single)
-                count == 2 -> stringResource(R.string.invoice_count_dual)
-                count in 3..10 -> stringResource(R.string.invoice_count_format, count)
-                else -> stringResource(R.string.invoice_count_many, count)
-            }
+            val countLabel = FawateeriFormatters.formatArabicInvoiceCount(data.filteredInvoices.size)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -274,19 +264,20 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = stringResource(R.string.recent_invoices_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = countLabel,
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("recent_invoices_count"),
                     )
                 }
 
                 Box {
                     CircularHeaderIconButton(
-                        icon = Icons.Rounded.SwapVert,
+                        icon = StitchIcons.SwapVert,
                         contentDescription = stringResource(R.string.sort_invoices_cd),
                         onClick = { sortMenuExpanded = true },
                         testTag = "sort_invoices_button",
@@ -300,6 +291,7 @@ fun HomeScreen(
                         SortMenuItem(
                             label = stringResource(R.string.sort_newest),
                             selected = data.sortOrder == InvoiceSortOrder.NEWEST,
+                            tag = "sort_option_newest",
                             onClick = {
                                 onSortOrderChanged(InvoiceSortOrder.NEWEST)
                                 sortMenuExpanded = false
@@ -308,6 +300,7 @@ fun HomeScreen(
                         SortMenuItem(
                             label = stringResource(R.string.sort_highest),
                             selected = data.sortOrder == InvoiceSortOrder.HIGHEST_AMOUNT,
+                            tag = "sort_option_highest",
                             onClick = {
                                 onSortOrderChanged(InvoiceSortOrder.HIGHEST_AMOUNT)
                                 sortMenuExpanded = false
@@ -316,6 +309,7 @@ fun HomeScreen(
                         SortMenuItem(
                             label = stringResource(R.string.sort_lowest),
                             selected = data.sortOrder == InvoiceSortOrder.LOWEST_AMOUNT,
+                            tag = "sort_option_lowest",
                             onClick = {
                                 onSortOrderChanged(InvoiceSortOrder.LOWEST_AMOUNT)
                                 sortMenuExpanded = false
@@ -326,14 +320,16 @@ fun HomeScreen(
             }
         }
 
-        // Invoice List or Empty State
+        // Invoice List or Honest Empty State
         if (data.filteredInvoices.isEmpty()) {
             item(key = "empty_state") {
                 val isSearching = data.searchQuery.isNotBlank()
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = extras.surfaceElevated,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_empty_state"),
                 ) {
                     Column(
                         modifier = Modifier
@@ -349,7 +345,7 @@ fun HomeScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (isSearching) Icons.Rounded.SearchOff else Icons.Rounded.ReceiptLong,
+                                imageVector = if (isSearching) StitchIcons.Search else StitchIcons.ReceiptLong,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(26.dp),
@@ -394,6 +390,7 @@ fun HomeScreen(
 private fun SortMenuItem(
     label: String,
     selected: Boolean,
+    tag: String,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
@@ -407,7 +404,7 @@ private fun SortMenuItem(
         trailingIcon = if (selected) {
             {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = StitchIcons.Check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
@@ -417,5 +414,6 @@ private fun SortMenuItem(
             null
         },
         onClick = onClick,
+        modifier = Modifier.testTag(tag),
     )
 }

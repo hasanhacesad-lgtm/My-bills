@@ -26,6 +26,7 @@ data class FawateeriExtendedColors(
     val catCleaning: Color = CategoryCleaning,
     val catTransport: Color = CategoryTransport,
     val catServices: Color = CategoryServices,
+    val catClothing: Color = CategoryClothing,
     val catOther: Color = CategoryOther,
 )
 

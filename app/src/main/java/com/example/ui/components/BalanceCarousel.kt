@@ -22,8 +22,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,11 +56,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.CyclePeriod
+import com.example.data.DashboardData
 import com.example.data.FawateeriFormatters
-import com.example.ui.DashboardData
-import com.example.ui.IncomePoint
+import com.example.data.IncomePoint
 import com.example.ui.theme.FawateeriThemeExtras
 import com.example.ui.theme.RubikFontFamily
+import com.example.ui.theme.buildLiraFallbackString
+import com.example.ui.theme.currencyGlyphTextStyle
 import kotlinx.coroutines.launch
 
 @Composable
@@ -112,7 +112,7 @@ fun BalanceIncomeCarousel(
             listOf(balanceCd, historyCd).forEachIndexed { index, desc ->
                 val isSelected = pagerState.currentPage == index
                 val dotWidth by animateDpAsState(
-                    targetValue = if (isSelected) 18.dp else 6.dp,
+                    targetValue = if (isSelected) 16.dp else 6.dp,
                     animationSpec = tween(160),
                     label = "dot_width_$index",
                 )
@@ -167,7 +167,7 @@ private fun CurrentBalanceCard(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Top Row: Balance Label + Cycle Start Date & Weekly/Monthly Selector
+            // Top Row: Balance Label + Explicit Cycle Start Date (or No-Cycle Notice) & Weekly/Monthly Selector
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -183,14 +183,19 @@ private fun CurrentBalanceCard(
                         color = extras.muted,
                     )
                     Text(
-                        text = stringResource(
-                            R.string.cycle_start_prefix,
-                            data.incomeHistory.cycleStartLabel,
-                        ),
+                        text = if (data.hasActiveCycle && data.incomeHistory.cycleStartLabel != null) {
+                            stringResource(
+                                R.string.cycle_start_prefix,
+                                data.incomeHistory.cycleStartLabel,
+                            )
+                        } else {
+                            stringResource(R.string.cycle_no_active)
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = extras.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("cycle_status_label"),
                     )
                 }
 
@@ -203,20 +208,34 @@ private fun CurrentBalanceCard(
                 )
             }
 
-            // Hero Remaining Balance & Add New Income Action
+            // Hero Remaining Balance (TRY) & Add New Income Action
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LtrCurrencyValue(
-                    symbol = "₺",
-                    value = FawateeriFormatters.formatWholeAmount(data.remainingBalance),
-                    symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    symbolColor = extras.muted,
-                    valueStyle = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-                    valueColor = extras.surfacePure,
-                )
+                if (data.hasActiveCycle) {
+                    LtrCurrencyValue(
+                        symbol = "\u20BA",
+                        value = FawateeriFormatters.formatWholeMinor(data.remainingBalanceMinor),
+                        symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        symbolColor = extras.muted,
+                        valueStyle = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
+                        valueColor = if (data.remainingBalanceMinor < 0L) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            extras.surfacePure
+                        },
+                        modifier = Modifier.testTag("hero_remaining_balance"),
+                    )
+                } else {
+                    Text(
+                        text = "—",
+                        style = MaterialTheme.typography.displayLarge,
+                        color = extras.muted,
+                        modifier = Modifier.testTag("hero_remaining_balance"),
+                    )
+                }
 
                 Row(
                     modifier = Modifier
@@ -229,7 +248,7 @@ private fun CurrentBalanceCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Add,
+                        imageVector = StitchIcons.Add,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
@@ -242,7 +261,7 @@ private fun CurrentBalanceCard(
                 }
             }
 
-            // Secondary Row: Income & Total Expenses
+            // Secondary Row: Cycle Income & Cycle Expenses (TRY)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -256,14 +275,24 @@ private fun CurrentBalanceCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = extras.muted,
                     )
-                    LtrCurrencyValue(
-                        symbol = "₺",
-                        value = FawateeriFormatters.formatWholeAmount(data.cycleIncome),
-                        symbolStyle = MaterialTheme.typography.bodySmall,
-                        symbolColor = extras.muted,
-                        valueStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        valueColor = extras.surfacePure,
-                    )
+                    if (data.hasActiveCycle) {
+                        LtrCurrencyValue(
+                            symbol = "\u20BA",
+                            value = FawateeriFormatters.formatWholeMinor(data.cycleIncomeMinor),
+                            symbolStyle = MaterialTheme.typography.bodySmall,
+                            symbolColor = extras.muted,
+                            valueStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                            valueColor = extras.surfacePure,
+                            modifier = Modifier.testTag("cycle_income_value"),
+                        )
+                    } else {
+                        Text(
+                            text = "—",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = extras.muted,
+                            modifier = Modifier.testTag("cycle_income_value"),
+                        )
+                    }
                 }
 
                 Column(
@@ -276,17 +305,18 @@ private fun CurrentBalanceCard(
                         color = extras.muted,
                     )
                     LtrCurrencyValue(
-                        symbol = "₺",
-                        value = FawateeriFormatters.formatWholeAmount(data.cycleExpenses),
+                        symbol = "\u20BA",
+                        value = FawateeriFormatters.formatWholeMinor(data.cycleExpensesMinor),
                         symbolStyle = MaterialTheme.typography.bodySmall,
                         symbolColor = extras.muted,
                         valueStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         valueColor = extras.surfacePure,
+                        modifier = Modifier.testTag("cycle_expenses_value"),
                     )
                 }
             }
 
-            // Three Independent Spending Summaries: Today, This Week, This Month
+            // Three Independent Calendar Spending Summaries: Today, This Week, This Month (TRY)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -295,18 +325,38 @@ private fun CurrentBalanceCard(
             ) {
                 SpendingMetricColumn(
                     label = stringResource(R.string.spending_today),
-                    amount = data.todayExpenses,
+                    amountMinor = data.todayExpensesMinor,
+                    testTag = "summary_today_value",
                     modifier = Modifier.weight(1f),
                 )
                 SpendingMetricColumn(
                     label = stringResource(R.string.spending_this_week),
-                    amount = data.weekExpenses,
+                    amountMinor = data.weekExpensesMinor,
+                    testTag = "summary_week_value",
                     modifier = Modifier.weight(1f),
                 )
                 SpendingMetricColumn(
                     label = stringResource(R.string.spending_this_month),
-                    amount = data.monthExpenses,
+                    amountMinor = data.monthExpensesMinor,
+                    testTag = "summary_month_value",
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Compact Non-TRY Currency Disclosure (shown ONLY when non-TRY invoices exist; never summed with TRY)
+            if (data.otherCurrencyTotals.isNotEmpty()) {
+                val subtotalsText = data.otherCurrencyTotals.joinToString(" • ") { sub ->
+                    "${sub.symbol}${FawateeriFormatters.formatMinorAmount(sub.amountMinor)}"
+                }
+                Text(
+                    text = buildLiraFallbackString(
+                        stringResource(R.string.other_currencies_excluded_prefix, subtotalsText)
+                    ),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = extras.muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("other_currencies_disclosure"),
                 )
             }
         }
@@ -314,10 +364,11 @@ private fun CurrentBalanceCard(
 }
 
 @Composable
-private fun SpendingMetricColumn(
+fun SpendingMetricColumn(
     label: String,
-    amount: Double,
+    amountMinor: Long,
     modifier: Modifier = Modifier,
+    testTag: String? = null,
 ) {
     val extras = FawateeriThemeExtras.colors
     Column(
@@ -332,8 +383,8 @@ private fun SpendingMetricColumn(
             overflow = TextOverflow.Ellipsis,
         )
         LtrCurrencyValue(
-            symbol = "₺",
-            value = FawateeriFormatters.formatWholeAmount(amount),
+            symbol = "\u20BA",
+            value = FawateeriFormatters.formatWholeMinor(amountMinor),
             symbolStyle = MaterialTheme.typography.bodySmall,
             symbolColor = extras.muted,
             valueStyle = MaterialTheme.typography.labelLarge.copy(
@@ -341,6 +392,7 @@ private fun SpendingMetricColumn(
                 fontFeatureSettings = "tnum",
             ),
             valueColor = extras.surfacePure,
+            modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier,
         )
     }
 }
@@ -367,7 +419,7 @@ private fun IncomeHistoryCard(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Top Row: Title + Consistent Weekly/Monthly Selector
+            // Top Row: Title + Subtitle + Consistent Weekly/Monthly Selector
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -383,11 +435,13 @@ private fun IncomeHistoryCard(
                         color = extras.surfacePure,
                     )
                     Text(
-                        text = if (data.selectedPeriod == CyclePeriod.MONTHLY) {
-                            stringResource(R.string.income_history_monthly_subtitle)
-                        } else {
-                            stringResource(R.string.income_history_weekly_subtitle)
-                        },
+                        text = buildLiraFallbackString(
+                            if (data.selectedPeriod == CyclePeriod.MONTHLY) {
+                                stringResource(R.string.income_history_monthly_subtitle)
+                            } else {
+                                stringResource(R.string.income_history_weekly_subtitle)
+                            }
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = extras.muted,
                         maxLines = 1,
@@ -404,62 +458,95 @@ private fun IncomeHistoryCard(
                 )
             }
 
-            // Current vs Previous Comparable Income + Delta Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LtrCurrencyValue(
-                        symbol = "₺",
-                        value = FawateeriFormatters.formatWholeAmount(history.currentIncome),
-                        symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        symbolColor = extras.muted,
-                        valueStyle = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                        valueColor = extras.surfacePure,
-                    )
+            if (!history.hasHistory) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp)
+                        .testTag("income_history_empty_state"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = if (history.previousIncome > 0.0) {
-                            stringResource(
-                                R.string.previous_cycle_prefix,
-                                FawateeriFormatters.formatWholeAmount(history.previousIncome),
-                            )
-                        } else {
-                            stringResource(R.string.previous_cycle_empty)
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        text = "—",
+                        style = MaterialTheme.typography.displayMedium,
                         color = extras.muted,
                     )
+                    Text(
+                        text = stringResource(R.string.income_history_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extras.muted,
+                        textAlign = TextAlign.Center,
+                    )
                 }
-
-                val deltaText = history.deltaPercent?.let { pct ->
-                    if (pct > 0) "+$pct%" else "$pct%"
-                } ?: "—"
-
-                Surface(
-                    shape = CircleShape,
-                    color = extras.charcoal,
+            } else {
+                // Current vs Previous Comparable Income + Delta Pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LtrCurrencyValue(
+                            symbol = "\u20BA",
+                            value = FawateeriFormatters.formatWholeMinor(history.currentIncomeMinor),
+                            symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            symbolColor = extras.muted,
+                            valueStyle = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
+                            valueColor = extras.surfacePure,
+                            modifier = Modifier.testTag("income_history_current_amount"),
+                        )
                         Text(
-                            text = deltaText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
+                            text = buildLiraFallbackString(
+                                if (history.previousIncomeMinor != null && history.previousIncomeMinor > 0L) {
+                                    stringResource(
+                                        R.string.previous_cycle_prefix,
+                                        FawateeriFormatters.formatWholeMinor(history.previousIncomeMinor),
+                                    )
+                                } else {
+                                    stringResource(R.string.previous_cycle_empty)
+                                }
                             ),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = extras.muted,
+                            modifier = Modifier.testTag("income_history_previous_label"),
                         )
                     }
-                }
-            }
 
-            // Income Trend Line Chart (matches Stitch SVG faithfully)
-            IncomeTrendLineChart(
-                points = history.points,
-                modifier = Modifier.fillMaxWidth(),
-            )
+                    val deltaText = history.deltaPercent?.let { pct ->
+                        if (pct > 0) "+$pct%" else "$pct%"
+                    } ?: "—"
+
+                    Surface(
+                        shape = CircleShape,
+                        color = extras.charcoal,
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = deltaText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (history.deltaPercent != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    extras.muted
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .testTag("income_history_delta_pill"),
+                            )
+                        }
+                    }
+                }
+
+                // Income Trend Line Chart (real records only)
+                IncomeTrendLineChart(
+                    points = history.points,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -470,11 +557,12 @@ fun PeriodSegmentedToggle(
     onPeriodSelected: (CyclePeriod) -> Unit,
     tagPrefix: String,
     modifier: Modifier = Modifier,
+    lightSurface: Boolean = false,
 ) {
     val extras = FawateeriThemeExtras.colors
     Surface(
         shape = CircleShape,
-        color = extras.charcoal,
+        color = if (lightSurface) extras.surfaceSubtle else extras.charcoal,
         modifier = modifier,
     ) {
         Row(
@@ -487,12 +575,14 @@ fun PeriodSegmentedToggle(
                 selected = selectedPeriod == CyclePeriod.WEEKLY,
                 onClick = { onPeriodSelected(CyclePeriod.WEEKLY) },
                 tag = "${tagPrefix}_period_weekly",
+                lightSurface = lightSurface,
             )
             PeriodPillButton(
                 text = stringResource(R.string.period_monthly),
                 selected = selectedPeriod == CyclePeriod.MONTHLY,
                 onClick = { onPeriodSelected(CyclePeriod.MONTHLY) },
                 tag = "${tagPrefix}_period_monthly",
+                lightSurface = lightSurface,
             )
         }
     }
@@ -504,15 +594,28 @@ private fun PeriodPillButton(
     selected: Boolean,
     onClick: () -> Unit,
     tag: String,
+    lightSurface: Boolean,
 ) {
     val extras = FawateeriThemeExtras.colors
+    val targetBg = when {
+        selected && lightSurface -> extras.navSurface
+        selected && !lightSurface -> extras.surfacePure
+        else -> Color.Transparent
+    }
+    val targetText = when {
+        selected && lightSurface -> extras.surfacePure
+        selected && !lightSurface -> MaterialTheme.colorScheme.onSurface
+        lightSurface -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> extras.muted
+    }
+
     val bgColor by animateColorAsState(
-        targetValue = if (selected) extras.surfacePure else Color.Transparent,
+        targetValue = targetBg,
         animationSpec = tween(140),
         label = "pill_bg_$tag",
     )
     val textColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onSurface else extras.muted,
+        targetValue = targetText,
         animationSpec = tween(140),
         label = "pill_text_$tag",
     )
@@ -551,7 +654,11 @@ fun LtrCurrencyValue(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(text = symbol, style = symbolStyle, color = symbolColor)
+            Text(
+                text = symbol,
+                style = currencyGlyphTextStyle(symbol, symbolStyle),
+                color = symbolColor,
+            )
             Text(text = value, style = valueStyle, color = valueColor)
         }
     }
@@ -584,7 +691,6 @@ private fun IncomeTrendLineChart(
                 val plotW = (w - padX * 2f).coerceAtLeast(1f)
                 val plotH = (h - padTop - padBottom).coerceAtLeast(1f)
 
-                // Dashed reference gridlines
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 12f), 0f)
                 listOf(padTop, padTop + plotH * 0.5f, padTop + plotH).forEach { gy ->
                     drawLine(
@@ -598,9 +704,9 @@ private fun IncomeTrendLineChart(
 
                 if (points.isEmpty()) return@Canvas
 
-                val minVal = points.minOf { it.amount }
-                val maxVal = points.maxOf { it.amount }
-                val span = (maxVal - minVal).coerceAtLeast(1.0)
+                val minVal = points.minOf { it.amountMinor }
+                val maxVal = points.maxOf { it.amountMinor }
+                val span = (maxVal - minVal).coerceAtLeast(1L)
 
                 val coords = points.mapIndexed { idx, pt ->
                     val x = if (points.size == 1) {
@@ -608,12 +714,12 @@ private fun IncomeTrendLineChart(
                     } else {
                         padX + (idx.toFloat() / (points.size - 1).toFloat()) * plotW
                     }
-                    val norm = if (maxVal == minVal) 0.5f else ((pt.amount - minVal) / span).toFloat()
+                    val norm = if (maxVal == minVal) 0.5f else ((pt.amountMinor - minVal).toFloat() / span.toFloat())
                     val y = padTop + (1f - norm) * plotH
                     Offset(x, y) to pt
                 }
 
-                // Historical line segments (#A0A09C)
+                // Historical segments (#A0A09C)
                 for (i in 0 until (coords.size - 2).coerceAtLeast(0)) {
                     drawLine(
                         color = extras.muted,
@@ -624,7 +730,7 @@ private fun IncomeTrendLineChart(
                     )
                 }
 
-                // Current active segment (#FF4F1F)
+                // Active latest segment (#FF4F1F)
                 if (coords.size >= 2) {
                     drawLine(
                         color = primaryColor,
@@ -635,7 +741,6 @@ private fun IncomeTrendLineChart(
                     )
                 }
 
-                // Data points + compact value labels above each point
                 coords.forEachIndexed { idx, (offset, point) ->
                     val isCurrent = idx == coords.lastIndex
                     val dotColor = if (isCurrent) primaryColor else extras.muted
@@ -660,7 +765,7 @@ private fun IncomeTrendLineChart(
                         style = Stroke(width = 1.5.dp.toPx()),
                     )
 
-                    val labelStr = FawateeriFormatters.formatWholeAmount(point.amount)
+                    val labelStr = FawateeriFormatters.formatWholeMinor(point.amountMinor)
                     val measured = textMeasurer.measure(
                         text = labelStr,
                         style = TextStyle(
@@ -682,7 +787,6 @@ private fun IncomeTrendLineChart(
                 }
             }
 
-            // X-axis cycle labels
             if (points.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

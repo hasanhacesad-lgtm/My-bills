@@ -1,9 +1,12 @@
 package com.example.data
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 object FawateeriFormatters {
@@ -33,8 +36,39 @@ object FawateeriFormatters {
         return if (rounded < 0) "-${wholeFormat.format(abs(rounded))}" else wholeFormat.format(rounded)
     }
 
+    fun formatWholeMinor(amountMinor: Long): String {
+        val rounded = BigDecimal.valueOf(amountMinor, 2)
+            .setScale(0, RoundingMode.HALF_UP)
+            .longValueExact()
+        return if (rounded < 0L) "-${wholeFormat.format(abs(rounded))}" else wholeFormat.format(rounded)
+    }
+
     fun formatDecimalAmount(amount: Double): String {
-        return decimalFormat.format(amount)
+        return synchronized(decimalFormat) {
+            decimalFormat.format(amount)
+        }
+    }
+
+    fun formatMinorAmount(amountMinor: Long): String {
+        val absMinor = abs(amountMinor)
+        val major = absMinor / 100L
+        val cents = absMinor % 100L
+        val majorStr = synchronized(wholeFormat) { wholeFormat.format(major) }
+        val sign = if (amountMinor < 0L) "-" else ""
+        return "$sign$majorStr.${cents.toString().padStart(2, '0')}"
+    }
+
+    fun formatEditableMinor(amountMinor: Long): String {
+        val absMinor = abs(amountMinor)
+        val major = absMinor / 100L
+        val cents = absMinor % 100L
+        return if (cents == 0L) {
+            major.toString()
+        } else if (cents % 10L == 0L) {
+            "$major.${cents / 10L}"
+        } else {
+            "$major.${cents.toString().padStart(2, '0')}"
+        }
     }
 
     fun toArabicIndicDigits(value: Int): String {
@@ -43,30 +77,51 @@ object FawateeriFormatters {
         }.joinToString("")
     }
 
-    fun formatArabicDayMonth(epochMs: Long): String {
-        val cal = Calendar.getInstance().apply { timeInMillis = epochMs }
+    fun formatArabicDayMonth(epochMs: Long, timeZone: TimeZone = TimeZone.getDefault()): String {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = epochMs }
         val day = cal.get(Calendar.DAY_OF_MONTH)
         val monthIdx = cal.get(Calendar.MONTH).coerceIn(0, 11)
         return "${toArabicIndicDigits(day)} ${arabicMonths[monthIdx]}"
     }
 
-    fun currentArabicMonthName(): String {
-        val cal = Calendar.getInstance()
+    fun formatArabicFullDate(epochMs: Long, timeZone: TimeZone = TimeZone.getDefault()): String {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = epochMs }
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val monthIdx = cal.get(Calendar.MONTH).coerceIn(0, 11)
+        val year = cal.get(Calendar.YEAR)
+        return "${toArabicIndicDigits(day)} ${arabicMonths[monthIdx]} ${toArabicIndicDigits(year)}"
+    }
+
+    fun arabicMonthName(monthZeroBased: Int): String = arabicMonths[monthZeroBased.coerceIn(0, 11)]
+
+    fun currentArabicMonthName(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
         return arabicMonths[cal.get(Calendar.MONTH).coerceIn(0, 11)]
     }
 
-    fun currentMonthStartArabic(): String {
-        return "١ ${currentArabicMonthName()}"
+    fun currentMonthStartArabic(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        return "١ ${currentArabicMonthName(nowMs, timeZone)}"
     }
 
-    fun currentWeekStartArabic(): String {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, -6)
-        return formatArabicDayMonth(cal.timeInMillis)
+    fun currentWeekStartArabic(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        return formatArabicDayMonth(startOfWeekMs(nowMs, timeZone), timeZone)
     }
 
-    fun startOfTodayMs(): Long {
-        return Calendar.getInstance().apply {
+    fun startOfDayMs(
+        epochMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = epochMs
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -74,23 +129,82 @@ object FawateeriFormatters {
         }.timeInMillis
     }
 
-    fun startOfWeekMs(): Long {
-        return Calendar.getInstance().apply {
+    fun startOfTodayMs(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long = startOfDayMs(nowMs, timeZone)
+
+    fun startOfNextDayMs(
+        epochMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = epochMs
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            add(Calendar.DAY_OF_YEAR, -6)
+            add(Calendar.DAY_OF_YEAR, 1)
         }.timeInMillis
     }
 
-    fun startOfMonthMs(): Long {
-        return Calendar.getInstance().apply {
+    /**
+     * Calendar week window starting on Saturday (standard Arabic week start) or the start of
+     * the current calendar week in device timezone, using Calendar arithmetic (DST-safe).
+     */
+    fun startOfWeekMs(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            firstDayOfWeek = Calendar.SATURDAY
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            val currentDow = get(Calendar.DAY_OF_WEEK)
+            val diff = (currentDow - Calendar.SATURDAY + 7) % 7
+            add(Calendar.DAY_OF_YEAR, -diff)
+        }.timeInMillis
+    }
+
+    fun startOfMonthMs(
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
             set(Calendar.DAY_OF_MONTH, 1)
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+    }
+
+    fun formatArabicProductCount(count: Int): String = when {
+        count == 0 -> "لا توجد منتجات"
+        count == 1 -> "منتج واحد"
+        count == 2 -> "منتجان"
+        count in 3..10 -> "$count منتجات"
+        else -> "$count منتج"
+    }
+
+    fun formatArabicInvoiceCount(count: Int): String = when {
+        count == 0 -> "لا توجد فواتير"
+        count == 1 -> "فاتورة واحدة"
+        count == 2 -> "فاتورتان"
+        count in 3..10 -> "$count فواتير"
+        else -> "$count فاتورة"
+    }
+
+    fun categoryArabicName(category: InvoiceCategory): String = when (category) {
+        InvoiceCategory.GROCERIES -> "مواد غذائية"
+        InvoiceCategory.CLEANING -> "منظفات"
+        InvoiceCategory.TRANSPORT -> "مواصلات"
+        InvoiceCategory.SERVICES -> "خدمات"
+        InvoiceCategory.CLOTHING_SHOES -> "ملابس وأحذية"
+        InvoiceCategory.OTHER -> "أخرى"
     }
 }

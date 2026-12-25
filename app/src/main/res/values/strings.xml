@@ -11,6 +11,7 @@
     <!-- Hero Balance & Income History Carousel -->
     <string name="remaining_balance_label">الرصيد المتبقي</string>
     <string name="cycle_start_prefix">بداية الدورة: %1$s</string>
+    <string name="cycle_no_active">لم تبدأ دورة نشطة بعد</string>
     <string name="period_weekly">أسبوعي</string>
     <string name="period_monthly">شهري</string>
     <string name="add_new_income">إضافة دخل جديد</string>
@@ -19,12 +20,15 @@
     <string name="spending_today">اليوم</string>
     <string name="spending_this_week">هذا الأسبوع</string>
     <string name="spending_this_month">هذا الشهر</string>
+    <string name="try_scope_badge">بالليرة التركية (₺)</string>
+    <string name="other_currencies_excluded_prefix">عملات أخرى غير مشمولة: %1$s</string>
 
     <string name="income_history_title">سجل الدخل</string>
     <string name="income_history_monthly_subtitle">سجلات الدخل الشهري (₺)</string>
     <string name="income_history_weekly_subtitle">سجلات الدخل الأسبوعي (₺)</string>
     <string name="previous_cycle_prefix">الدورة السابقة: ₺%1$s</string>
     <string name="previous_cycle_empty">الدورة السابقة: —</string>
+    <string name="income_history_empty">لا توجد سجلات دخل لهذه الفترة بعد</string>
     <string name="carousel_balance_cd">الرصيد الحالي</string>
     <string name="carousel_history_cd">سجل الدخل</string>
 
@@ -45,8 +49,10 @@
     <string name="cat_cleaning">منظفات</string>
     <string name="cat_transport">مواصلات</string>
     <string name="cat_services">خدمات</string>
+    <string name="cat_clothing">ملابس وأحذية</string>
     <string name="cat_other">أخرى</string>
     <string name="cat_mixed">مختلطة</string>
+    <string name="cat_unallocated">غير موزّع (فواتير سابقة)</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_invoices_cd">الفواتير</string>
@@ -56,6 +62,8 @@
     <!-- Invoice Editor -->
     <string name="editor_new_title">فاتورة جديدة</string>
     <string name="editor_edit_title">تعديل الفاتورة</string>
+    <string name="editor_subtitle">أدخل التفاصيل يدوياً</string>
+    <string name="editor_products_header">المنتجات</string>
     <string name="editor_title_label">وصف الفاتورة أو المنتجات</string>
     <string name="editor_title_placeholder">مثال: خبز، صابون، قهوة</string>
     <string name="editor_amount_label">المبلغ الإجمالي (₺)</string>
@@ -63,38 +71,64 @@
     <string name="editor_categories_label">التصنيف (يمكن اختيار أكثر من تصنيف)</string>
     <string name="editor_line_items_toggle">تفصيل المنتجات</string>
     <string name="editor_item_name_placeholder">اسم المنتج</string>
-    <string name="editor_item_price_placeholder">السعر</string>
+    <string name="editor_item_qty_placeholder">1</string>
+    <string name="editor_item_price_placeholder">0.00</string>
+    <string name="editor_add_category_chip">+ تصنيف</string>
     <string name="editor_add_item">إضافة منتج</string>
     <string name="editor_notes_label">ملاحظات إضافية</string>
     <string name="editor_notes_placeholder">أضف ملاحظة اختيارية...</string>
-    <string name="editor_attach_receipt">إرفاق صورة الإيصال</string>
-    <string name="editor_change_receipt">تغيير صورة الإيصال</string>
+    <string name="editor_attach_receipt">إرفاق صورة الفاتورة</string>
+    <string name="editor_attach_receipt_subtitle">اختياري للتوثيق فقط</string>
+    <string name="editor_change_receipt">تغيير صورة الفاتورة</string>
     <string name="editor_remove_receipt">إزالة الصورة</string>
+    <string name="editor_total_label">إجمالي الفاتورة</string>
+    <string name="editor_more">المزيد</string>
+    <string name="editor_hide">إخفاء</string>
+    <string name="editor_analysis_title">تحليل الأصناف</string>
+    <string name="editor_purchase_date">تاريخ الشراء</string>
+    <string name="editor_currency_cd">اختيار العملة</string>
+    <string name="editor_custom_currency_placeholder">رمز العملة</string>
+    <string name="editor_custom_currency_cd">عملة مخصصة</string>
+    <string name="editor_confirm_cd">تأكيد</string>
+    <string name="editor_cancel_cd">إلغاء</string>
+    <string name="editor_remove_row_cd">حذف السطر</string>
+    <string name="editor_legacy_reconcile_confirm">اعتماد المجموع المحسوب</string>
     <string name="editor_save">حفظ الفاتورة</string>
     <string name="editor_delete">حذف الفاتورة</string>
     <string name="back_cd">رجوع</string>
 
     <!-- Income Entry -->
     <string name="income_entry_title">إضافة دخل جديد</string>
-    <string name="income_entry_subtitle">سجّل دخلك لتحديث الرصيد المتبقي ومخطط الدخل.</string>
+    <string name="income_entry_subtitle">أدخل مبلغ الدخل لتحديث رصيدك وبدء دورة جديدة.</string>
+    <string name="income_new_cycle_pill">دورة جديدة</string>
     <string name="income_amount_input_label">مبلغ الدخل (₺)</string>
     <string name="income_cycle_type_label">نوع الدورة</string>
+    <string name="income_cycle_start_label">تاريخ بداية الدورة</string>
     <string name="income_cycle_name_label">اسم الدورة</string>
     <string name="income_cycle_name_placeholder">مثال: ديسمبر أو الأسبوع ٤</string>
     <string name="income_source_label">المصدر (اختياري)</string>
     <string name="income_source_placeholder">مثال: راتب شهري، عمل حر</string>
-    <string name="income_save">حفظ الدخل</string>
+    <string name="income_save">تأكيد وبدء الدورة</string>
     <string name="income_recent_records">سجلات الدخل المسجلة</string>
+    <string name="close_cd">إغلاق</string>
 
     <!-- Analytics -->
     <string name="analytics_title">التحليلات</string>
     <string name="analytics_subtitle">ملخص مصروفاتك وتوزيع الفئات.</string>
+    <string name="analytics_top_spend_badge">الأعلى إنفاقاً</string>
+    <string name="analytics_trend_badge">اتجاه الإنفاق</string>
+    <string name="analytics_categories_title">الأصناف</string>
+    <string name="analytics_no_comparison">لا توجد بيانات للمقارنة</string>
+    <string name="analytics_empty_title">لا توجد مصروفات في هذه الدورة بعد</string>
+    <string name="analytics_empty_body">ستظهر التحليلات التفصيلية فور تسجيل فواتيرك بالليرة التركية.</string>
     <string name="analytics_total_spent">إجمالي المصروفات</string>
     <string name="analytics_savings_rate">نسبة المتبقي</string>
     <string name="analytics_by_category">التوزيع حسب الفئة</string>
     <string name="analytics_daily_trend">الإنفاق اليومي الأخير</string>
     <string name="analytics_avg_invoice">متوسط الفاتورة</string>
     <string name="analytics_invoice_total_count">عدد الفواتير</string>
+    <string name="analytics_carousel_top_cd">الأعلى إنفاقاً</string>
+    <string name="analytics_carousel_trend_cd">اتجاه الإنفاق</string>
 
     <!-- Auth & Account -->
     <string name="auth_welcome_title">فواتيري</string>

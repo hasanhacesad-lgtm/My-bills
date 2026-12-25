@@ -23,10 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -66,6 +62,7 @@ import com.example.ui.FawateeriUiState
 import com.example.ui.FawateeriViewModel
 import com.example.ui.components.FloatingCapsuleBottomBar
 import com.example.ui.components.MainTab
+import com.example.ui.components.StitchIcons
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
@@ -235,7 +232,7 @@ private fun FawateeriAuthenticatedShell(
                                         modifier = Modifier.testTag("rail_add_invoice_fab"),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Add,
+                                            imageVector = StitchIcons.Add,
                                             contentDescription = stringResource(R.string.nav_add_invoice_cd),
                                         )
                                     }
@@ -248,7 +245,7 @@ private fun FawateeriAuthenticatedShell(
                                     onClick = { currentScreen = AppScreen.Main(MainTab.INVOICES) },
                                     icon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.ReceiptLong,
+                                            imageVector = StitchIcons.ReceiptLong,
                                             contentDescription = stringResource(R.string.nav_invoices_cd),
                                             modifier = Modifier.size(22.dp),
                                         )
@@ -267,7 +264,7 @@ private fun FawateeriAuthenticatedShell(
                                     onClick = { currentScreen = AppScreen.Main(MainTab.ANALYTICS) },
                                     icon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.BarChart,
+                                            imageVector = StitchIcons.BarChart,
                                             contentDescription = stringResource(R.string.nav_analytics_cd),
                                             modifier = Modifier.size(22.dp),
                                         )
@@ -347,17 +344,19 @@ private fun FawateeriAuthenticatedShell(
                                             onBack = {
                                                 currentScreen = AppScreen.Main(MainTab.INVOICES)
                                             },
-                                            onSave = { id, title, amount, categories, hasPhoto, photoUri, notes, items, dateMs ->
+                                            onSave = { id, snapshot ->
                                                 viewModel.saveInvoice(
                                                     editingInvoiceId = id,
-                                                    title = title,
-                                                    amount = amount,
-                                                    categories = categories,
-                                                    hasReceiptPhoto = hasPhoto,
-                                                    receiptPhotoUri = photoUri,
-                                                    notes = notes,
-                                                    lineItems = items,
-                                                    invoiceDateMs = dateMs,
+                                                    title = snapshot.title,
+                                                    amount = snapshot.amount,
+                                                    categories = snapshot.categories,
+                                                    hasReceiptPhoto = snapshot.hasReceiptPhoto,
+                                                    receiptPhotoUri = snapshot.receiptPhotoUri,
+                                                    notes = snapshot.notes,
+                                                    lineItems = snapshot.lineItems,
+                                                    invoiceDateMs = snapshot.invoiceDateMs,
+                                                    currencyCode = snapshot.currencyCode,
+                                                    customCurrencyLabel = snapshot.customCurrencyLabel,
                                                     onComplete = {
                                                         currentScreen = AppScreen.Main(MainTab.INVOICES)
                                                     },
@@ -374,6 +373,9 @@ private fun FawateeriAuthenticatedShell(
                                     AppScreen.IncomeEntry -> {
                                         IncomeEntryScreen(
                                             initialPeriod = data.selectedPeriod,
+                                            todayExpensesMinor = data.todayExpensesMinor,
+                                            weekExpensesMinor = data.weekExpensesMinor,
+                                            monthExpensesMinor = data.monthExpensesMinor,
                                             recentIncomes = data.allIncomes.reversed(),
                                             isSaving = isSaving,
                                             onBack = {

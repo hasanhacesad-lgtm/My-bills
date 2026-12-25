@@ -11,91 +11,135 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.CustomCurrencyResult
+import com.example.data.DraftCategoryAnalysis
+import com.example.data.DraftLineItem
+import com.example.data.DraftValidationResult
 import com.example.data.FawateeriFormatters
 import com.example.data.Invoice
 import com.example.data.InvoiceCategory
-import com.example.data.InvoiceLineItem
+import com.example.data.InvoiceCurrencyCode
+import com.example.data.InvoiceDraftLogic
+import com.example.data.ValidatedInvoiceSnapshot
 import com.example.ui.components.CircularHeaderIconButton
 import com.example.ui.components.LtrCurrencyValue
+import com.example.ui.components.StitchIcons
+import com.example.ui.components.categoryAccentColor
 import com.example.ui.components.categoryIcon
 import com.example.ui.components.categoryLabel
 import com.example.ui.theme.FawateeriThemeExtras
+import com.example.ui.theme.currencyGlyphTextStyle
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+private val DraftRowsSaver = listSaver<SnapshotStateList<DraftLineItem>, Any>(
+    save = { list ->
+        list.flatMap { row ->
+            listOf(
+                row.id,
+                row.name,
+                row.quantityText,
+                row.unitPriceText,
+                row.category?.wireValue ?: "",
+            )
+        }
+    },
+    restore = { flat ->
+        val restored = mutableStateListOf<DraftLineItem>()
+        var i = 0
+        while (i + 4 < flat.size) {
+            val id = (flat[i] as? Number)?.toLong() ?: (i / 5 + 1L)
+            val name = flat[i + 1] as? String ?: ""
+            val qty = flat[i + 2] as? String ?: "1"
+            val price = flat[i + 3] as? String ?: ""
+            val catRaw = flat[i + 4] as? String ?: ""
+            val cat = if (catRaw.isEmpty()) null else InvoiceCategory.fromWire(catRaw)
+            restored.add(
+                DraftLineItem(
+                    id = id,
+                    name = name,
+                    quantityText = qty,
+                    unitPriceText = price,
+                    category = cat,
+                )
+            )
+            i += 5
+        }
+        if (restored.isEmpty()) {
+            restored.add(DraftLineItem(id = 1L))
+        }
+        restored
+    },
+)
+
 @Composable
 fun InvoiceEditorScreen(
     editingInvoice: Invoice?,
     isSaving: Boolean,
     onBack: () -> Unit,
-    onSave: (
-        editingId: String?,
-        title: String,
-        amount: Double,
-        categories: List<InvoiceCategory>,
-        hasReceiptPhoto: Boolean,
-        receiptPhotoUri: String?,
-        notes: String?,
-        lineItems: List<InvoiceLineItem>,
-        invoiceDateMs: Long,
-    ) -> Unit,
+    onSave: (editingId: String?, snapshot: ValidatedInvoiceSnapshot) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -103,46 +147,52 @@ fun InvoiceEditorScreen(
 
     val context = LocalContext.current
     val extras = FawateeriThemeExtras.colors
+    val editorKey = editingInvoice?.id ?: "new_invoice"
+    val initialDraft = remember(editorKey, editingInvoice) {
+        InvoiceDraftLogic.draftFromInvoice(editingInvoice)
+    }
 
-    var title by rememberSaveable(editingInvoice?.id) {
-        mutableStateOf(editingInvoice?.title ?: "")
+    val rows = rememberSaveable(editorKey, saver = DraftRowsSaver) {
+        mutableStateListOf<DraftLineItem>().apply { addAll(initialDraft.rows) }
     }
-    var amountText by rememberSaveable(editingInvoice?.id) {
-        mutableStateOf(
-            editingInvoice?.let { FawateeriFormatters.formatDecimalAmount(it.amount).replace(",", "") } ?: ""
-        )
+    var nextRowId by rememberSaveable(editorKey) {
+        mutableLongStateOf(initialDraft.nextRowId)
     }
-    var notes by rememberSaveable(editingInvoice?.id) {
-        mutableStateOf(editingInvoice?.notes ?: "")
+    var currencyCodeName by rememberSaveable(editorKey) {
+        mutableStateOf(initialDraft.currencyCode.wireValue)
     }
-    val selectedCategories = remember(editingInvoice?.id) {
-        mutableStateListOf<InvoiceCategory>().apply {
-            val initial = editingInvoice?.parsedCategories() ?: listOf(InvoiceCategory.GROCERIES)
-            addAll(initial)
-        }
+    var customCurrencyLabel by rememberSaveable(editorKey) {
+        mutableStateOf(initialDraft.customCurrencyLabel)
     }
-    val lineItems = remember(editingInvoice?.id) {
-        mutableStateListOf<InvoiceLineItem>().apply {
-            editingInvoice?.lineItems?.let { addAll(it) }
-        }
-    }
-    var itemsExpanded by rememberSaveable(editingInvoice?.id) {
-        mutableStateOf((editingInvoice?.lineItems?.isNotEmpty()) == true)
-    }
-    var newItemName by rememberSaveable { mutableStateOf("") }
-    var newItemPrice by rememberSaveable { mutableStateOf("") }
-    var newItemCategory by remember { mutableStateOf(InvoiceCategory.GROCERIES) }
+    var currencyMenuExpanded by remember { mutableStateOf(false) }
+    var editingCustomCurrency by remember { mutableStateOf(false) }
+    var customCurrencyInput by remember { mutableStateOf(customCurrencyLabel) }
 
-    var receiptPhotoUri by rememberSaveable(editingInvoice?.id) {
-        mutableStateOf(editingInvoice?.receiptPhotoUri)
+    var analysisExpanded by rememberSaveable(editorKey) { mutableStateOf(false) }
+    var notes by rememberSaveable(editorKey) { mutableStateOf(editingInvoice?.notes ?: "") }
+    var receiptPhotoUri by rememberSaveable(editorKey) { mutableStateOf(editingInvoice?.receiptPhotoUri) }
+    var hasReceiptPhoto by rememberSaveable(editorKey) { mutableStateOf(editingInvoice?.hasReceiptPhoto ?: false) }
+    val invoiceDateMs = rememberSaveable(editorKey) {
+        editingInvoice?.invoiceDateMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
     }
-    var hasReceiptPhoto by rememberSaveable(editingInvoice?.id) {
-        mutableStateOf(editingInvoice?.hasReceiptPhoto ?: false)
+
+    var legacyReconciliationAcknowledged by rememberSaveable(editorKey) {
+        mutableStateOf(!initialDraft.legacyReconciliationRequired)
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var errorRowId by remember { mutableStateOf<Long?>(null) }
+    var pendingFocusRowId by remember { mutableStateOf<Long?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // Zero-permission Android Photo Picker (Play Policy compliant)
+    val activeCurrencyCode = InvoiceCurrencyCode.fromWire(currencyCodeName)
+    val activeCurrencySymbol = InvoiceDraftLogic.resolveCurrencySymbol(
+        currencyCode = activeCurrencyCode,
+        customCurrencyLabel = customCurrencyLabel,
+    )
+
+    val liveSummary = InvoiceDraftLogic.calculateLiveSummary(rows)
+    val displayProductCount = rows.size
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -153,454 +203,445 @@ fun InvoiceEditorScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             } catch (_: SecurityException) {
-                // Temporary read grant is still valid for current session
+                // Session read permission remains valid
             }
             receiptPhotoUri = uri.toString()
             hasReceiptPhoto = true
         }
     }
 
-    val titleRequiredErr = stringResource(R.string.validation_title_required)
-    val amountInvalidErr = stringResource(R.string.validation_amount_invalid)
-    val categoryRequiredErr = stringResource(R.string.validation_category_required)
-
-    val parsedAmount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
-
-    val textFieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = extras.surfacePure,
-        unfocusedContainerColor = extras.surfacePure,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = extras.surfaceSubtle,
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-    )
-
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
             .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Top Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        // Scrollable Flat Borderless Canvas matching Stitch invoice-editor-collapsed & expanded-analysis
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
+            // Top Header: Circular White Back Button + Title/Subtitle (Right) & Compact Circular Currency Selector (Left)
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                CircularHeaderIconButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.back_cd),
-                    onClick = onBack,
-                    testTag = "editor_back_button",
-                )
-                Text(
-                    text = stringResource(
-                        if (editingInvoice == null) R.string.editor_new_title else R.string.editor_edit_title
-                    ),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-
-            if (editingInvoice != null) {
-                CircularHeaderIconButton(
-                    icon = Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.editor_delete),
-                    onClick = { showDeleteDialog = true },
-                    testTag = "editor_delete_button",
-                )
-            }
-        }
-
-        // Obsidian Live Preview Card
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = extras.navSurface,
-            shadowElevation = 8.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(
-                        text = if (selectedCategories.size > 1) {
-                            stringResource(R.string.cat_mixed)
-                        } else {
-                            selectedCategories.firstOrNull()?.let { categoryLabel(it) } ?: ""
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extras.muted,
+                    CircularHeaderIconButton(
+                        icon = StitchIcons.ArrowForward,
+                        contentDescription = stringResource(R.string.back_cd),
+                        onClick = onBack,
+                        testTag = "editor_back_button",
                     )
-                    Text(
-                        text = title.ifBlank { stringResource(R.string.editor_title_placeholder) },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (title.isBlank()) extras.muted else extras.surfacePure,
-                        maxLines = 1,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(
+                                if (editingInvoice == null) R.string.editor_new_title else R.string.editor_edit_title
+                            ),
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.editor_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                LtrCurrencyValue(
-                    symbol = "₺",
-                    value = FawateeriFormatters.formatDecimalAmount(parsedAmount),
-                    symbolStyle = MaterialTheme.typography.labelLarge,
-                    symbolColor = extras.muted,
-                    valueStyle = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                    valueColor = extras.surfacePure,
-                )
-            }
-        }
 
-        // Core Fields Card
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = extras.surfaceElevated,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = {
-                        title = it.take(150)
-                        validationError = null
-                    },
-                    label = { Text(stringResource(R.string.editor_title_label)) },
-                    placeholder = { Text(stringResource(R.string.editor_title_placeholder)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = textFieldColors,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("invoice_title_input"),
-                )
-
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { raw ->
-                        val cleaned = raw.filter { it.isDigit() || it == '.' || it == ',' }
-                        amountText = cleaned.take(12)
-                        validationError = null
-                    },
-                    label = { Text(stringResource(R.string.editor_amount_label)) },
-                    placeholder = { Text(stringResource(R.string.editor_amount_placeholder)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = textFieldColors,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("invoice_amount_input"),
-                )
-
-                // Multi-Select Categories
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.editor_categories_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                // Compact Circular Currency Switcher
+                Box {
+                    IconButton(
+                        onClick = {
+                            validationError = null
+                            if (editingCustomCurrency) {
+                                editingCustomCurrency = false
+                                currencyMenuExpanded = false
+                            } else {
+                                currencyMenuExpanded = !currencyMenuExpanded
+                            }
+                        },
+                        modifier = Modifier.testTag("currency_toggle_button"),
                     ) {
-                        InvoiceCategory.entries.forEach { category ->
-                            val isSelected = selectedCategories.contains(category)
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    validationError = null
-                                    if (isSelected) {
-                                        if (selectedCategories.size > 1) {
-                                            selectedCategories.remove(category)
-                                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (currencyMenuExpanded || editingCustomCurrency) {
+                                extras.navSurface
+                            } else {
+                                extras.surfacePure
+                            },
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = activeCurrencySymbol.take(4),
+                                    style = currencyGlyphTextStyle(
+                                        activeCurrencySymbol,
+                                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    ),
+                                    color = if (currencyMenuExpanded || editingCustomCurrency) {
+                                        extras.surfacePure
                                     } else {
-                                        selectedCategories.add(category)
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = currencyMenuExpanded,
+                        onDismissRequest = { currencyMenuExpanded = false },
+                        containerColor = extras.surfacePure,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.testTag("currency_picker_menu"),
+                    ) {
+                        val remainingStandards = listOf(
+                            InvoiceCurrencyCode.TRY,
+                            InvoiceCurrencyCode.USD,
+                            InvoiceCurrencyCode.EUR,
+                        ).filter { it != activeCurrencyCode }
+
+                        remainingStandards.forEach { code ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = code.defaultSymbol,
+                                            style = currencyGlyphTextStyle(
+                                                code.defaultSymbol,
+                                                MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = code.wireValue,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 },
-                                label = { Text(categoryLabel(category)) },
-                                leadingIcon = {
+                                onClick = {
+                                    currencyCodeName = code.wireValue
+                                    currencyMenuExpanded = false
+                                    editingCustomCurrency = false
+                                    validationError = null
+                                },
+                                modifier = Modifier.testTag("currency_option_${code.wireValue}"),
+                            )
+                        }
+
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Icon(
-                                        imageVector = categoryIcon(category),
-                                        contentDescription = null,
+                                        imageVector = StitchIcons.Edit,
+                                        contentDescription = stringResource(R.string.editor_custom_currency_cd),
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(16.dp),
                                     )
+                                    Text(
+                                        text = stringResource(R.string.editor_custom_currency_cd),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            },
+                            onClick = {
+                                currencyMenuExpanded = false
+                                customCurrencyInput = customCurrencyLabel
+                                editingCustomCurrency = true
+                            },
+                            modifier = Modifier.testTag("currency_option_CUSTOM"),
+                        )
+                    }
+                }
+            }
+
+            // Minimal Custom Currency Input Pill (only visible when custom currency is being entered)
+            AnimatedVisibility(visible = editingCustomCurrency) {
+                Surface(
+                    shape = CircleShape,
+                    color = extras.surfacePure,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (customCurrencyInput.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.editor_custom_currency_placeholder),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = extras.muted,
+                                )
+                            }
+                            BasicTextField(
+                                value = customCurrencyInput,
+                                onValueChange = { raw ->
+                                    if (raw.length <= InvoiceDraftLogic.MAX_CUSTOM_CURRENCY_LENGTH) {
+                                        customCurrencyInput = raw
+                                        validationError = null
+                                    }
                                 },
-                                shape = CircleShape,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = extras.surfacePure,
-                                    labelColor = MaterialTheme.colorScheme.onSurface,
-                                    iconColor = extras.charcoal,
-                                    selectedContainerColor = extras.navSurface,
-                                    selectedLabelColor = extras.surfacePure,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 ),
-                                modifier = Modifier.testTag("category_chip_${category.wireValue}"),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("custom_currency_input"),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                when (val res = InvoiceDraftLogic.validateCustomCurrencyLabel(customCurrencyInput)) {
+                                    is CustomCurrencyResult.Valid -> {
+                                        customCurrencyLabel = res.label
+                                        currencyCodeName = InvoiceCurrencyCode.CUSTOM.wireValue
+                                        editingCustomCurrency = false
+                                        validationError = null
+                                    }
+                                    is CustomCurrencyResult.Invalid -> {
+                                        validationError = res.message
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("custom_currency_confirm"),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = extras.navSurface,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = StitchIcons.Check,
+                                        contentDescription = stringResource(R.string.editor_confirm_cd),
+                                        tint = extras.surfacePure,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                editingCustomCurrency = false
+                                customCurrencyInput = customCurrencyLabel
+                                validationError = null
+                            },
+                            modifier = Modifier.testTag("custom_currency_cancel"),
+                        ) {
+                            Icon(
+                                imageVector = StitchIcons.Close,
+                                contentDescription = stringResource(R.string.editor_cancel_cd),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
             }
-        }
 
-        // Collapsible / Expandable Line Items Breakdown (matches Stitch InvoiceEditorCollapsed -> Expanded)
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = extras.surfaceElevated,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Row(
+            // Legacy Unreconciled Record Notice (only when editing legacy mixed/inconsistent invoice)
+            if (initialDraft.legacyReconciliationRequired && !legacyReconciliationAcknowledged) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { itemsExpanded = !itemsExpanded }
-                        .padding(vertical = 4.dp)
-                        .testTag("toggle_line_items_button"),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(extras.surfaceElevated)
+                        .padding(14.dp)
+                        .testTag("legacy_reconciliation_banner"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = initialDraft.legacyReasonMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (liveSummary.totalMinor > 0L) {
+                        TextButton(
+                            onClick = {
+                                legacyReconciliationAcknowledged = true
+                                validationError = null
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("legacy_reconcile_confirm_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.editor_legacy_reconcile_confirm),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Products Section (flat borderless rows on continuous #E9E9E7 canvas)
+            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${stringResource(R.string.editor_line_items_toggle)} (${lineItems.size})",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = stringResource(R.string.editor_products_header),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = FawateeriFormatters.formatArabicProductCount(displayProductCount),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = extras.muted,
+                        modifier = Modifier.testTag("editor_product_count"),
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    rows.forEachIndexed { index, row ->
+                        androidx.compose.runtime.key(row.id) {
+                            EditableProductRow(
+                                index = index,
+                                row = row,
+                                currencySymbol = activeCurrencySymbol,
+                                canRemove = rows.size > 1,
+                                hasError = errorRowId == row.id,
+                                shouldRequestFocus = pendingFocusRowId == row.id,
+                                onFocusConsumed = {
+                                    if (pendingFocusRowId == row.id) {
+                                        pendingFocusRowId = null
+                                    }
+                                },
+                                onUpdate = { updated ->
+                                    val pos = rows.indexOfFirst { it.id == row.id }
+                                    if (pos >= 0) {
+                                        rows[pos] = updated
+                                    }
+                                    if (initialDraft.legacyReconciliationRequired &&
+                                        initialDraft.rows.firstOrNull()?.name.isNullOrBlank()
+                                    ) {
+                                        legacyReconciliationAcknowledged = true
+                                    }
+                                    validationError = null
+                                    errorRowId = null
+                                },
+                                onRemove = {
+                                    val pos = rows.indexOfFirst { it.id == row.id }
+                                    if (pos >= 0 && rows.size > 1) {
+                                        rows.removeAt(pos)
+                                        validationError = null
+                                        errorRowId = null
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // Add Product Action ("+ إضافة منتج") — immediately appends an empty editable row
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) {
+                            if (rows.size >= InvoiceDraftLogic.MAX_LINE_ITEMS) {
+                                validationError = "الحد الأقصى هو ٣٠ منتجاً في الفاتورة الواحدة"
+                                errorRowId = null
+                            } else {
+                                val createdId = nextRowId++
+                                rows.add(DraftLineItem(id = createdId))
+                                pendingFocusRowId = createdId
+                                validationError = null
+                                errorRowId = null
+                            }
+                        }
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                        .testTag("add_product_row_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = StitchIcons.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.editor_add_item),
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Icon(
-                        imageVector = if (itemsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                AnimatedVisibility(visible = itemsExpanded) {
-                    Column(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        lineItems.forEachIndexed { index, item ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = extras.surfacePure,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Icon(
-                                            imageVector = categoryIcon(InvoiceCategory.fromWire(item.category)),
-                                            contentDescription = null,
-                                            tint = extras.charcoal,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = item.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        LtrCurrencyValue(
-                                            symbol = "₺",
-                                            value = FawateeriFormatters.formatDecimalAmount(item.price),
-                                            symbolStyle = MaterialTheme.typography.bodySmall,
-                                            symbolColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            valueStyle = MaterialTheme.typography.titleMedium,
-                                            valueColor = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                lineItems.removeAt(index)
-                                                if (lineItems.isNotEmpty()) {
-                                                    amountText = FawateeriFormatters
-                                                        .formatDecimalAmount(lineItems.sumOf { it.price })
-                                                        .replace(",", "")
-                                                }
-                                            },
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = stringResource(R.string.editor_delete),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Add new item row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = newItemName,
-                                onValueChange = { newItemName = it.take(60) },
-                                placeholder = { Text(stringResource(R.string.editor_item_name_placeholder)) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = textFieldColors,
-                                modifier = Modifier.weight(1.4f),
-                            )
-                            OutlinedTextField(
-                                value = newItemPrice,
-                                onValueChange = { raw ->
-                                    newItemPrice = raw.filter { it.isDigit() || it == '.' || it == ',' }.take(8)
-                                },
-                                placeholder = { Text(stringResource(R.string.editor_item_price_placeholder)) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = textFieldColors,
-                                modifier = Modifier.weight(0.9f),
-                            )
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            InvoiceCategory.entries.forEach { cat ->
-                                FilterChip(
-                                    selected = newItemCategory == cat,
-                                    onClick = { newItemCategory = cat },
-                                    label = { Text(categoryLabel(cat), style = MaterialTheme.typography.labelSmall) },
-                                    shape = CircleShape,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = extras.surfacePure,
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = extras.surfacePure,
-                                    ),
-                                )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val priceVal = newItemPrice.replace(",", ".").toDoubleOrNull()
-                                if (newItemName.isNotBlank() && priceVal != null && priceVal > 0.0) {
-                                    lineItems.add(
-                                        InvoiceLineItem(
-                                            name = newItemName.trim(),
-                                            price = priceVal,
-                                            category = newItemCategory.wireValue,
-                                        )
-                                    )
-                                    // Sync title, total amount, and categories from items
-                                    title = lineItems.joinToString("، ") { it.name }.take(150)
-                                    amountText = FawateeriFormatters
-                                        .formatDecimalAmount(lineItems.sumOf { it.price })
-                                        .replace(",", "")
-                                    if (!selectedCategories.contains(newItemCategory)) {
-                                        selectedCategories.add(newItemCategory)
-                                    }
-                                    newItemName = ""
-                                    newItemPrice = ""
-                                }
-                            },
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("add_line_item_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                            Text(stringResource(R.string.editor_add_item))
-                        }
-                    }
                 }
             }
-        }
 
-        // Receipt Photo Picker + Notes
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = extras.surfaceElevated,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (!receiptPhotoUri.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(170.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(extras.surfaceSubtle),
-                    ) {
-                        AsyncImage(
-                            model = receiptPhotoUri,
-                            contentDescription = stringResource(R.string.receipt_photo_attached_cd),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-
+            // Flat Optional Receipt Photo Attachment Row
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button) {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("attach_receipt_button"),
+                        }
+                        .padding(vertical = 6.dp)
+                        .testTag("attach_receipt_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoCamera,
+                            imageVector = StitchIcons.AddAPhoto,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            tint = extras.charcoal,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (hasReceiptPhoto) R.string.editor_change_receipt else R.string.editor_attach_receipt
-                            ),
-                            maxLines = 1,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(
+                                    if (hasReceiptPhoto) R.string.editor_change_receipt else R.string.editor_attach_receipt
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.editor_attach_receipt_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
 
                     if (hasReceiptPhoto) {
@@ -615,88 +656,228 @@ fun InvoiceEditorScreen(
                         ) {
                             Text(
                                 text = stringResource(R.string.editor_remove_receipt),
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
                 }
 
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it.take(500) },
-                    label = { Text(stringResource(R.string.editor_notes_label)) },
-                    placeholder = { Text(stringResource(R.string.editor_notes_placeholder)) },
-                    minLines = 2,
-                    maxLines = 4,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = textFieldColors,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("invoice_notes_input"),
-                )
-            }
-        }
-
-        if (validationError != null) {
-            Text(
-                text = validationError ?: "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-        }
-
-        Button(
-            onClick = {
-                val finalAmount = amountText.replace(",", ".").toDoubleOrNull()
-                when {
-                    title.isBlank() -> validationError = titleRequiredErr
-                    finalAmount == null || finalAmount <= 0.0 || finalAmount > 100_000_000.0 -> {
-                        validationError = amountInvalidErr
-                    }
-                    selectedCategories.isEmpty() -> validationError = categoryRequiredErr
-                    else -> {
-                        validationError = null
-                        onSave(
-                            editingInvoice?.id,
-                            title.trim(),
-                            finalAmount,
-                            selectedCategories.toList(),
-                            hasReceiptPhoto,
-                            receiptPhotoUri,
-                            notes.trim().ifBlank { null },
-                            lineItems.toList(),
-                            editingInvoice?.invoiceDateMs ?: System.currentTimeMillis(),
+                if (hasReceiptPhoto && !receiptPhotoUri.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(extras.surfaceSubtle),
+                    ) {
+                        AsyncImage(
+                            model = receiptPhotoUri,
+                            contentDescription = stringResource(R.string.receipt_photo_attached_cd),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
-            },
-            enabled = !isSaving,
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = extras.surfacePure,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("save_invoice_button"),
-        ) {
-            if (isSaving) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = extras.surfacePure,
-                    strokeWidth = 2.dp,
-                )
-            } else {
+            }
+
+            // Automatic Calculated Total + "المزيد" / "إخفاء" Toggle Pill
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.editor_total_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        LtrCurrencyValue(
+                            symbol = activeCurrencySymbol,
+                            value = FawateeriFormatters.formatMinorAmount(liveSummary.totalMinor),
+                            symbolStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                            symbolColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            valueStyle = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
+                            valueColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("editor_total_amount"),
+                        )
+                    }
+
+                    Surface(
+                        onClick = { analysisExpanded = !analysisExpanded },
+                        shape = CircleShape,
+                        color = extras.surfaceSubtle,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_analysis_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (analysisExpanded) R.string.editor_hide else R.string.editor_more
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Icon(
+                                imageVector = if (analysisExpanded) StitchIcons.ExpandLess else StitchIcons.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Inline Category Analysis (ONLY revealed when "المزيد" is toggled open)
+                AnimatedVisibility(visible = analysisExpanded) {
+                    InlineCategoryAnalysis(
+                        breakdown = liveSummary.categoryBreakdown,
+                        currencySymbol = activeCurrencySymbol,
+                        modifier = Modifier.testTag("editor_inline_analysis"),
+                    )
+                }
+            }
+
+            // Preserve existing notes when editing an invoice that has notes (flat borderless line)
+            if (editingInvoice != null && (!editingInvoice.notes.isNullOrBlank() || notes.isNotBlank())) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.editor_notes_label),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    BasicTextField(
+                        value = notes,
+                        onValueChange = { notes = it.take(500) },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("invoice_notes_input"),
+                    )
+                }
+            }
+
+            // Read-Only Automatic Purchase Date Row at Bottom
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = stringResource(R.string.editor_save),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    text = stringResource(R.string.editor_purchase_date),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = FawateeriFormatters.formatArabicFullDate(invoiceDateMs),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("editor_purchase_date"),
                 )
             }
+
+            if (editingInvoice != null) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    TextButton(
+                        onClick = { showDeleteDialog = true },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("editor_delete_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_delete),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // Inline Validation Message + Sticky Bottom Obsidian Save CTA
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (validationError != null) {
+                Text(
+                    text = validationError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("editor_validation_error"),
+                )
+            }
+
+            Button(
+                onClick = {
+                    val result = InvoiceDraftLogic.validateAndBuildSnapshot(
+                        rows = rows.toList(),
+                        currencyCode = activeCurrencyCode,
+                        customCurrencyLabel = customCurrencyLabel,
+                        hasReceiptPhoto = hasReceiptPhoto,
+                        receiptPhotoUri = receiptPhotoUri,
+                        notes = notes,
+                        invoiceDateMs = invoiceDateMs,
+                        legacyReconciliationRequired = initialDraft.legacyReconciliationRequired,
+                        legacyReconciliationAcknowledged = legacyReconciliationAcknowledged,
+                    )
+                    when (result) {
+                        is DraftValidationResult.Valid -> {
+                            validationError = null
+                            errorRowId = null
+                            onSave(editingInvoice?.id, result.snapshot)
+                        }
+                        is DraftValidationResult.Invalid -> {
+                            validationError = result.message
+                            errorRowId = result.rowId
+                        }
+                    }
+                },
+                enabled = !isSaving,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = extras.navSurface,
+                    contentColor = extras.surfacePure,
+                    disabledContainerColor = extras.charcoal,
+                    disabledContentColor = extras.muted,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .testTag("save_invoice_button"),
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = extras.surfacePure,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.editor_save),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+        }
     }
 
     if (showDeleteDialog && editingInvoice != null) {
@@ -711,6 +892,7 @@ fun InvoiceEditorScreen(
                         showDeleteDialog = false
                         onDelete(editingInvoice.id)
                     },
+                    modifier = Modifier.testTag("editor_confirm_delete_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.editor_delete),
@@ -720,9 +902,431 @@ fun InvoiceEditorScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("إلغاء")
+                    Text(stringResource(R.string.editor_cancel_cd))
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun EditableProductRow(
+    index: Int,
+    row: DraftLineItem,
+    currencySymbol: String,
+    canRemove: Boolean,
+    hasError: Boolean,
+    shouldRequestFocus: Boolean,
+    onFocusConsumed: () -> Unit,
+    onUpdate: (DraftLineItem) -> Unit,
+    onRemove: () -> Unit,
+) {
+    val extras = FawateeriThemeExtras.colors
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
+    val nameFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(shouldRequestFocus) {
+        if (shouldRequestFocus) {
+            try {
+                nameFocusRequester.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Ignore if node detached
+            }
+            onFocusConsumed()
+        }
+    }
+
+    val lineTotalMinor = InvoiceDraftLogic.lineTotalMinorForRow(row)
+    val parsedQty = (InvoiceDraftLogic.parsePositiveQuantity(row.quantityText)
+        as? com.example.data.QuantityParseResult.Valid)?.quantity ?: 1
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("product_row_$index"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Line 1 (RTL reading order): Product Name (flexible) | Quantity (compact) | Unit Price (compact LTR) | Remove
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Product Name (borderless)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 32.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (row.name.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.editor_item_name_placeholder),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = extras.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = row.name,
+                    onValueChange = { next ->
+                        onUpdate(row.copy(name = next.take(InvoiceDraftLogic.MAX_ITEM_NAME_LENGTH)))
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(nameFocusRequester)
+                        .testTag("row_name_$index"),
+                )
+            }
+
+            // Compact Quantity Input ("× 1")
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "×",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extras.muted,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .heightIn(min = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (row.quantityText.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.editor_item_qty_placeholder),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.Center,
+                                ),
+                                color = extras.muted,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        BasicTextField(
+                            value = row.quantityText,
+                            onValueChange = { next ->
+                                onUpdate(row.copy(quantityText = next.take(6)))
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("row_qty_$index"),
+                        )
+                    }
+                }
+            }
+
+            // Compact Unit Price Input (LTR: currency symbol + numeric input)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = currencySymbol,
+                        style = currencyGlyphTextStyle(
+                            currencySymbol,
+                            MaterialTheme.typography.labelMedium,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .widthIn(min = 56.dp, max = 82.dp)
+                            .heightIn(min = 32.dp),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        if (row.unitPriceText.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.editor_item_price_placeholder),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                    textAlign = TextAlign.End,
+                                ),
+                                color = extras.muted,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        BasicTextField(
+                            value = row.unitPriceText,
+                            onValueChange = { next ->
+                                onUpdate(row.copy(unitPriceText = next.take(14)))
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                textAlign = TextAlign.End,
+                                color = if (hasError) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("row_price_$index"),
+                        )
+                    }
+                }
+            }
+
+            if (canRemove) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.testTag("row_remove_$index"),
+                ) {
+                    Icon(
+                        imageVector = StitchIcons.Close,
+                        contentDescription = stringResource(R.string.editor_remove_row_cd),
+                        tint = extras.muted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        // Line 2: Compact Category Subline ("+ تصنيف" or icon + selected label) & optional line total cue when qty > 1
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { categoryMenuExpanded = true }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("row_category_$index"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (row.category == null) {
+                        Text(
+                            text = stringResource(R.string.editor_add_category_chip),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasError) MaterialTheme.colorScheme.primary else extras.muted,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = categoryIcon(row.category),
+                            contentDescription = null,
+                            tint = categoryAccentColor(row.category),
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = categoryLabel(row.category),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // Anchored Floating White Category Popover matching invoice-editor-category-selection
+                DropdownMenu(
+                    expanded = categoryMenuExpanded,
+                    onDismissRequest = { categoryMenuExpanded = false },
+                    containerColor = extras.surfacePure,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.testTag("category_picker_menu_$index"),
+                ) {
+                    InvoiceCategory.entries.forEach { cat ->
+                        val isSelected = row.category == cat
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = categoryLabel(cat),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = categoryIcon(cat),
+                                    contentDescription = null,
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        categoryAccentColor(cat)
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = StitchIcons.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                onUpdate(row.copy(category = cat))
+                                categoryMenuExpanded = false
+                            },
+                            modifier = Modifier.testTag("category_option_${index}_${cat.wireValue}"),
+                        )
+                    }
+                }
+            }
+
+            if (lineTotalMinor != null && parsedQty > 1) {
+                LtrCurrencyValue(
+                    symbol = "= $currencySymbol",
+                    value = FawateeriFormatters.formatMinorAmount(lineTotalMinor),
+                    symbolStyle = MaterialTheme.typography.bodySmall,
+                    symbolColor = extras.muted,
+                    valueStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("row_line_total_$index"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineCategoryAnalysis(
+    breakdown: List<DraftCategoryAnalysis>,
+    currencySymbol: String,
+    modifier: Modifier = Modifier,
+) {
+    val extras = FawateeriThemeExtras.colors
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.editor_analysis_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (breakdown.isEmpty()) {
+            Text(
+                text = "أضف أسعار المنتجات لعرض توزيع الأصناف.",
+                style = MaterialTheme.typography.bodySmall,
+                color = extras.muted,
+            )
+        } else {
+            // Segmented Proportional Bar (8dp height, rounded-full)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(extras.surfaceSubtle),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                breakdown.forEach { entry ->
+                    val weightVal = (entry.percentage.toFloat() / 100f).coerceAtLeast(0.02f)
+                    val color = entry.category?.let { categoryAccentColor(it) } ?: extras.muted
+                    Box(
+                        modifier = Modifier
+                            .weight(weightVal)
+                            .height(8.dp)
+                            .background(color),
+                    )
+                }
+            }
+
+            // Borderless 3-column category rows
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                breakdown.forEach { entry ->
+                    val dotColor = entry.category?.let { categoryAccentColor(it) } ?: extras.muted
+                    val pctInt = entry.percentage.roundToInt()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor),
+                            )
+                            if (entry.category != null) {
+                                Icon(
+                                    imageVector = categoryIcon(entry.category),
+                                    contentDescription = null,
+                                    tint = dotColor,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Text(
+                                text = entry.category?.let { categoryLabel(it) } ?: "غير مصنف",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = "$pctInt%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            )
+                        }
+
+                        LtrCurrencyValue(
+                            symbol = currencySymbol,
+                            value = FawateeriFormatters.formatMinorAmount(entry.amountMinor),
+                            symbolStyle = MaterialTheme.typography.bodySmall,
+                            symbolColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            valueStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            valueColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,7 +1,10 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -10,10 +13,39 @@ import com.example.R
 
 val RubikFontFamily = FontFamily(
     Font(R.font.rubik, FontWeight.Normal),
-    Font(R.font.rubik, FontWeight.Medium),
-    Font(R.font.rubik, FontWeight.SemiBold),
-    Font(R.font.rubik, FontWeight.Bold),
+    Font(R.font.rubik_medium, FontWeight.Medium),
+    Font(R.font.rubik_semibold, FontWeight.SemiBold),
+    Font(R.font.rubik_bold, FontWeight.Bold),
 )
+
+/**
+ * Official Rubik static fonts cover Arabic and Latin digits but do not include U+20BA (₺).
+ * Apply a local SansSerif fallback strictly on U+20BA occurrences so ₺ renders reliably
+ * without altering the Rubik typeface on any Arabic or numeric text.
+ */
+fun buildLiraFallbackString(text: String): AnnotatedString {
+    if (!text.contains('\u20BA')) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        text.forEachIndexed { idx, ch ->
+            if (ch == '\u20BA') {
+                addStyle(
+                    style = SpanStyle(fontFamily = FontFamily.SansSerif),
+                    start = idx,
+                    end = idx + 1,
+                )
+            }
+        }
+    }
+}
+
+fun currencyGlyphTextStyle(symbol: String, baseStyle: TextStyle): TextStyle {
+    return if (symbol.contains('\u20BA')) {
+        baseStyle.copy(fontFamily = FontFamily.SansSerif)
+    } else {
+        baseStyle
+    }
+}
 
 val FawateeriTypography = Typography(
     displayLarge = TextStyle(
@@ -21,14 +53,21 @@ val FawateeriTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 36.sp,
         lineHeight = 44.sp,
-        letterSpacing = (-0.5).sp,
+        letterSpacing = 0.sp,
     ),
     displayMedium = TextStyle(
         fontFamily = RubikFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 30.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.25).sp,
+        letterSpacing = 0.sp,
+    ),
+    displaySmall = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp,
+        letterSpacing = 0.sp,
     ),
     headlineLarge = TextStyle(
         fontFamily = RubikFontFamily,
@@ -44,6 +83,13 @@ val FawateeriTypography = Typography(
         lineHeight = 28.sp,
         letterSpacing = 0.sp,
     ),
+    headlineSmall = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 26.sp,
+        letterSpacing = 0.sp,
+    ),
     titleLarge = TextStyle(
         fontFamily = RubikFontFamily,
         fontWeight = FontWeight.SemiBold,
@@ -56,6 +102,13 @@ val FawateeriTypography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 22.sp,
+        letterSpacing = 0.sp,
+    ),
+    titleSmall = TextStyle(
+        fontFamily = RubikFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         letterSpacing = 0.sp,
     ),
     bodyLarge = TextStyle(

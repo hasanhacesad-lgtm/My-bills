@@ -15,16 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DirectionsBus
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,11 +45,12 @@ enum class MainTab {
 
 @Composable
 fun categoryIcon(category: InvoiceCategory): ImageVector = when (category) {
-    InvoiceCategory.GROCERIES -> Icons.Rounded.ShoppingBasket
-    InvoiceCategory.CLEANING -> Icons.Rounded.CleaningServices
-    InvoiceCategory.TRANSPORT -> Icons.Rounded.DirectionsBus
-    InvoiceCategory.SERVICES -> Icons.Rounded.Bolt
-    InvoiceCategory.OTHER -> Icons.Rounded.Category
+    InvoiceCategory.GROCERIES -> StitchIcons.ShoppingBasket
+    InvoiceCategory.CLEANING -> StitchIcons.CleaningServices
+    InvoiceCategory.TRANSPORT -> StitchIcons.DirectionsBus
+    InvoiceCategory.SERVICES -> StitchIcons.Bolt
+    InvoiceCategory.CLOTHING_SHOES -> StitchIcons.Checkroom
+    InvoiceCategory.OTHER -> StitchIcons.Category
 }
 
 @Composable
@@ -68,6 +59,7 @@ fun categoryLabel(category: InvoiceCategory): String = when (category) {
     InvoiceCategory.CLEANING -> stringResource(R.string.cat_cleaning)
     InvoiceCategory.TRANSPORT -> stringResource(R.string.cat_transport)
     InvoiceCategory.SERVICES -> stringResource(R.string.cat_services)
+    InvoiceCategory.CLOTHING_SHOES -> stringResource(R.string.cat_clothing)
     InvoiceCategory.OTHER -> stringResource(R.string.cat_other)
 }
 
@@ -79,6 +71,7 @@ fun categoryAccentColor(category: InvoiceCategory): Color {
         InvoiceCategory.CLEANING -> extras.catCleaning
         InvoiceCategory.TRANSPORT -> extras.catTransport
         InvoiceCategory.SERVICES -> extras.catServices
+        InvoiceCategory.CLOTHING_SHOES -> extras.catClothing
         InvoiceCategory.OTHER -> extras.catOther
     }
 }
@@ -96,6 +89,7 @@ fun InvoiceListCard(
     } else {
         categoryLabel(parsedCats.first())
     }
+    val currencySymbol = invoice.displayCurrencySymbol()
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -132,7 +126,7 @@ fun InvoiceListCard(
                     )
                     if (invoice.hasReceiptPhoto) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoCamera,
+                            imageVector = StitchIcons.PhotoCamera,
                             contentDescription = stringResource(R.string.receipt_photo_attached_cd),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
@@ -142,20 +136,23 @@ fun InvoiceListCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.testTag("invoice_card_categories_${invoice.id}"),
                     ) {
-                        parsedCats.take(3).forEach { cat ->
+                        val iconSize = if (parsedCats.size >= 5) 13.dp else 15.dp
+                        parsedCats.forEach { cat ->
                             Icon(
                                 imageVector = categoryIcon(cat),
-                                contentDescription = null,
+                                contentDescription = categoryLabel(cat),
                                 tint = extras.charcoal,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(iconSize),
                             )
                         }
+                        Spacer(modifier = Modifier.width(2.dp))
                         Text(
                             text = displayCategoryLabel,
                             style = MaterialTheme.typography.bodySmall,
@@ -183,7 +180,7 @@ fun InvoiceListCard(
             Spacer(modifier = Modifier.width(12.dp))
 
             LtrCurrencyValue(
-                symbol = "₺",
+                symbol = currencySymbol,
                 value = FawateeriFormatters.formatDecimalAmount(invoice.amount),
                 symbolStyle = MaterialTheme.typography.labelMedium,
                 symbolColor = extras.charcoal,
@@ -192,6 +189,7 @@ fun InvoiceListCard(
                     fontFeatureSettings = "tnum",
                 ),
                 valueColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("invoice_card_amount_${invoice.id}"),
             )
         }
     }
@@ -226,7 +224,7 @@ fun FloatingCapsuleBottomBar(
             ) {
                 // Start (Physical Right in RTL): Invoices
                 CapsuleNavTabButton(
-                    icon = Icons.Rounded.ReceiptLong,
+                    icon = StitchIcons.ReceiptLong,
                     contentDescription = stringResource(R.string.nav_invoices_cd),
                     selected = selectedTab == MainTab.INVOICES,
                     onClick = { onSelectTab(MainTab.INVOICES) },
@@ -240,22 +238,22 @@ fun FloatingCapsuleBottomBar(
                     color = MaterialTheme.colorScheme.primary,
                     shadowElevation = 6.dp,
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(48.dp)
                         .testTag("nav_add_invoice_fab"),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = StitchIcons.Add,
                             contentDescription = stringResource(R.string.nav_add_invoice_cd),
                             tint = extras.surfacePure,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
 
                 // End (Physical Left in RTL): Analytics
                 CapsuleNavTabButton(
-                    icon = Icons.Rounded.BarChart,
+                    icon = StitchIcons.BarChart,
                     contentDescription = stringResource(R.string.nav_analytics_cd),
                     selected = selectedTab == MainTab.ANALYTICS,
                     onClick = { onSelectTab(MainTab.ANALYTICS) },

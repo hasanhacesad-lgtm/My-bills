@@ -28,9 +28,11 @@ import com.example.data.PendingCreateOperation
 import com.example.data.PendingCreateStatus
 import com.example.data.PendingIncomeOperation
 import com.example.data.PendingIncomeStatus
+import com.example.data.ReceiptAttachmentStore
 import com.example.data.StreamCoverageState
 import com.example.data.TransientSyncException
 import com.example.data.UserProfile
+import com.example.data.local.LocalDraftKind
 import com.example.data.local.LocalOperationCodec
 import com.example.data.sync.AccountSyncBadgeState
 import com.example.data.sync.AccountSyncStatus
@@ -75,6 +77,12 @@ sealed interface FawateeriUiState {
         const val DEFAULT_STALE_SYNC_MESSAGE = "آخر بيانات مؤكدة • جارٍ المزامنة"
     }
 }
+
+data class DraftRecoveryPromptState(
+    val draftKind: String,
+    val editingRecordId: String?,
+    val message: String,
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FawateeriViewModel private constructor(
@@ -206,6 +214,18 @@ class FawateeriViewModel private constructor(
     val pendingIncomeStatusState: StateFlow<PendingIncomeStatusUiState?> =
         _pendingIncomeStatusState.asStateFlow()
 
+    // R-C: Serialized durable draft IO, monotonic epochs, and non-destructive corrupt draft recovery prompt.
+    private val invoiceDraftIoMutex = Mutex()
+    private val incomeDraftIoMutex = Mutex()
+    private val newInvoiceDraftEpoch = AtomicLong(0L)
+    private val editInvoiceDraftEpoch = AtomicLong(0L)
+    private val incomeDraftEpoch = AtomicLong(0L)
+
+    private val _draftRecoveryPrompt = MutableStateFlow<DraftRecoveryPromptState?>(null)
+    val draftRecoveryPrompt: StateFlow<DraftRecoveryPromptState?> = _draftRecoveryPrompt.asStateFlow()
+
+    internal var onBeforeDraftPersist: (suspend (draftKind: String, draftVersion: Long) -> Unit)? = null
+
     private val legacyDefaultSyncStatus = MutableStateFlow(
         AccountSyncStatus(
             badge = AccountSyncBadgeState.SYNCED,
@@ -264,6 +284,10 @@ class FawateeriViewModel private constructor(
                 desiredPeriodUpdate = null
             }
             retainedPendingNewInvoiceDraft = null
+            newInvoiceDraftEpoch.incrementAndGet()
+            editInvoiceDraftEpoch.incrementAndGet()
+            incomeDraftEpoch.incrementAndGet()
+            _draftRecoveryPrompt.value = null
             _pendingCreateConflict.value = null
             _pendingCreateConflictState.value = null
             _pendingIncomeStatusState.value = null
@@ -571,6 +595,73 @@ class FawateeriViewModel private constructor(
         _activeRoute.value = AuthenticatedRoute.Main(tab)
     }
 
+    private fun isValidDraftReceiptOwner(ref: String?): Boolean {
+        if (ref.isNullOrBlank()) return true
+        return ReceiptAttachmentStore.isAllowedPersistedReceiptRefForUid(ref, currentUserId)
+    }
+
+    fun dismissDraftRecoveryPrompt() {
+        _draftRecoveryPrompt.value = null
+    }
+
+    fun discardCorruptDraft(draftKind: String) {
+        if (!isSessionStillAuthoritative()) return
+        val localRepo = ledgerRepository
+        _draftRecoveryPrompt.value = null
+        if (localRepo == null) return
+        when (draftKind) {
+            LocalDraftKind.NEW_INVOICE -> {
+                newInvoiceDraftEpoch.incrementAndGet()
+                viewModelScope.launch {
+                    invoiceDraftIoMutex.withLock {
+                        val clearedStaged = runCatching {
+                            localRepo.clearInvoiceDraftIfCurrent(workspaceId, isEditingExisting = false)
+                        }.getOrNull()
+                        if (!clearedStaged.isNullOrBlank()) {
+                            runCatching {
+                                localRepo.receiptCustody.deleteIfUnreferenced(
+                                    workspaceId = workspaceId,
+                                    ownerScopeId = currentUserId,
+                                    receiptRef = clearedStaged,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            LocalDraftKind.EDIT_INVOICE -> {
+                editInvoiceDraftEpoch.incrementAndGet()
+                viewModelScope.launch {
+                    invoiceDraftIoMutex.withLock {
+                        val existing = runCatching {
+                            localRepo.getInvoiceDraft(workspaceId, isEditingExisting = true)
+                        }.getOrNull()
+                        val clearedStaged = runCatching {
+                            localRepo.clearInvoiceDraftIfCurrent(workspaceId, isEditingExisting = true)
+                        }.getOrNull()
+                        if (!clearedStaged.isNullOrBlank() && clearedStaged != existing?.committedReceiptRef) {
+                            runCatching {
+                                localRepo.receiptCustody.deleteIfUnreferenced(
+                                    workspaceId = workspaceId,
+                                    ownerScopeId = currentUserId,
+                                    receiptRef = clearedStaged,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            LocalDraftKind.INCOME_ENTRY -> {
+                incomeDraftEpoch.incrementAndGet()
+                viewModelScope.launch {
+                    incomeDraftIoMutex.withLock {
+                        runCatching { localRepo.clearIncomeDraftIfCurrent(workspaceId) }
+                    }
+                }
+            }
+        }
+    }
+
     fun openNewInvoiceEditor() {
         if (!isSessionStillAuthoritative()) return
         beginNewInvoiceSession()
@@ -593,6 +684,77 @@ class FawateeriViewModel private constructor(
             editorRouteId = draft.editorRouteId,
             editingInvoiceId = null,
         )
+        if (_draftRecoveryPrompt.value?.draftKind == LocalDraftKind.NEW_INVOICE) {
+            _draftRecoveryPrompt.value = null
+        }
+
+        val reusedRetained = hasPendingCreate && existingRetained != null && !existingRetained.isEditingExisting
+        val localRepo = ledgerRepository
+        if (localRepo != null && !reusedRetained) {
+            val openEpoch = newInvoiceDraftEpoch.incrementAndGet()
+            val expectedRouteId = draft.editorRouteId
+            val initialVersion = draft.draftVersion
+            viewModelScope.launch {
+                invoiceDraftIoMutex.withLock {
+                    if (!isSessionStillAuthoritative() || newInvoiceDraftEpoch.get() != openEpoch) return@withLock
+                    val currentRoute = _activeRoute.value as? AuthenticatedRoute.InvoiceEditor ?: return@withLock
+                    if (currentRoute.editorRouteId != expectedRouteId || currentRoute.editingInvoiceId != null) return@withLock
+                    val currentDraft = _invoiceEditorDraft.value ?: return@withLock
+                    if (currentDraft.editorRouteId != expectedRouteId || currentDraft.draftVersion != initialVersion) return@withLock
+
+                    val stored = runCatching {
+                        localRepo.getInvoiceDraft(workspaceId, isEditingExisting = false)
+                    }.getOrNull() ?: return@withLock
+
+                    val decoded = LocalOperationCodec.decodeInvoiceDraft(stored.payloadJson)
+                    val ownerValid = decoded != null &&
+                        stored.workspaceId == workspaceId &&
+                        stored.editingRecordId == null &&
+                        (decoded.workspaceOwnerId == null || decoded.workspaceOwnerId == currentUserId) &&
+                        isValidDraftReceiptOwner(decoded.receiptPhotoUri) &&
+                        isValidDraftReceiptOwner(stored.stagedReceiptRef) &&
+                        isValidDraftReceiptOwner(stored.committedReceiptRef)
+
+                    if (decoded == null || !ownerValid) {
+                        // Retain raw corrupt/unowned bytes in Room non-destructively and prompt user.
+                        _draftRecoveryPrompt.value = DraftRecoveryPromptState(
+                            draftKind = LocalDraftKind.NEW_INVOICE,
+                            editingRecordId = null,
+                            message = "تعذر استعادة مسودة الفاتورة السابقة لعدم اكتمال بياناتها؛ يمكنك تجاهلها أو حذفها.",
+                        )
+                        return@withLock
+                    }
+
+                    val restoredRows = decoded.rows.ifEmpty { listOf(DraftLineItem(id = 1L)) }
+                    val restoredNextRowId = maxOf(
+                        decoded.nextRowId,
+                        (restoredRows.maxOfOrNull { it.id } ?: 0L) + 1L,
+                    )
+                    val restoredDateMs = decoded.invoiceDateMs.takeIf { it > 0L } ?: clockMs()
+                    _invoiceEditorDraft.value = InvoiceEditorDraftState(
+                        editorRouteId = expectedRouteId,
+                        editingInvoiceId = null,
+                        initialInvoice = null,
+                        editBase = null,
+                        rows = restoredRows,
+                        nextRowId = restoredNextRowId,
+                        currencyCode = decoded.currencyCode,
+                        customCurrencyLabel = decoded.customCurrencyLabel,
+                        analysisExpanded = decoded.analysisExpanded,
+                        notes = decoded.notes,
+                        receiptPhotoUri = decoded.receiptPhotoUri,
+                        hasReceiptPhoto = decoded.hasReceiptPhoto,
+                        stagedReceiptRef = stored.stagedReceiptRef,
+                        committedReceiptRef = stored.committedReceiptRef,
+                        invoiceDateMs = restoredDateMs,
+                        legacyReconciliationRequired = decoded.legacyReconciliationRequired,
+                        legacyReasonMessage = decoded.legacyReasonMessage,
+                        legacyReconciliationAcknowledged = decoded.legacyReconciliationAcknowledged,
+                        draftVersion = stored.draftVersion.coerceAtLeast(1L),
+                    )
+                }
+            }
+        }
     }
 
     fun openExistingInvoiceEditor(invoice: Invoice) {
@@ -609,6 +771,80 @@ class FawateeriViewModel private constructor(
             editorRouteId = draft.editorRouteId,
             editingInvoiceId = base.invoiceId,
         )
+        if (_draftRecoveryPrompt.value?.draftKind == LocalDraftKind.EDIT_INVOICE) {
+            _draftRecoveryPrompt.value = null
+        }
+
+        val localRepo = ledgerRepository
+        if (localRepo != null) {
+            val openEpoch = editInvoiceDraftEpoch.incrementAndGet()
+            val expectedRouteId = draft.editorRouteId
+            val initialVersion = draft.draftVersion
+            viewModelScope.launch {
+                invoiceDraftIoMutex.withLock {
+                    if (!isSessionStillAuthoritative() || editInvoiceDraftEpoch.get() != openEpoch) return@withLock
+                    val currentRoute = _activeRoute.value as? AuthenticatedRoute.InvoiceEditor ?: return@withLock
+                    if (currentRoute.editorRouteId != expectedRouteId || currentRoute.editingInvoiceId != base.invoiceId) {
+                        return@withLock
+                    }
+                    val currentDraft = _invoiceEditorDraft.value ?: return@withLock
+                    if (currentDraft.editorRouteId != expectedRouteId || currentDraft.draftVersion != initialVersion) {
+                        return@withLock
+                    }
+
+                    val stored = runCatching {
+                        localRepo.getInvoiceDraft(workspaceId, isEditingExisting = true)
+                    }.getOrNull() ?: return@withLock
+
+                    // Strict isolation: only restore an EDIT_INVOICE draft when it matches this exact invoice.
+                    if (stored.editingRecordId != base.invoiceId) {
+                        return@withLock
+                    }
+
+                    val decoded = LocalOperationCodec.decodeInvoiceDraft(stored.payloadJson)
+                    val ownerValid = decoded != null &&
+                        stored.workspaceId == workspaceId &&
+                        (decoded.workspaceOwnerId == null || decoded.workspaceOwnerId == currentUserId) &&
+                        (decoded.editingInvoiceId == null || decoded.editingInvoiceId == base.invoiceId) &&
+                        isValidDraftReceiptOwner(decoded.receiptPhotoUri) &&
+                        isValidDraftReceiptOwner(stored.stagedReceiptRef) &&
+                        isValidDraftReceiptOwner(stored.committedReceiptRef)
+
+                    if (decoded == null || !ownerValid) {
+                        _draftRecoveryPrompt.value = DraftRecoveryPromptState(
+                            draftKind = LocalDraftKind.EDIT_INVOICE,
+                            editingRecordId = base.invoiceId,
+                            message = "تعذر استعادة مسودة تعديل الفاتورة السابقة؛ يمكنك تجاهلها أو حذفها.",
+                        )
+                        return@withLock
+                    }
+
+                    val restoredRows = decoded.rows.ifEmpty { currentDraft.rows }
+                    val restoredNextRowId = maxOf(
+                        decoded.nextRowId,
+                        (restoredRows.maxOfOrNull { it.id } ?: 0L) + 1L,
+                    )
+                    val restoredDateMs = decoded.invoiceDateMs.takeIf { it > 0L } ?: currentDraft.invoiceDateMs
+                    _invoiceEditorDraft.value = currentDraft.copy(
+                        rows = restoredRows,
+                        nextRowId = restoredNextRowId,
+                        currencyCode = decoded.currencyCode,
+                        customCurrencyLabel = decoded.customCurrencyLabel,
+                        analysisExpanded = decoded.analysisExpanded,
+                        notes = decoded.notes,
+                        receiptPhotoUri = decoded.receiptPhotoUri,
+                        hasReceiptPhoto = decoded.hasReceiptPhoto,
+                        stagedReceiptRef = stored.stagedReceiptRef,
+                        committedReceiptRef = stored.committedReceiptRef ?: currentDraft.committedReceiptRef,
+                        invoiceDateMs = restoredDateMs,
+                        legacyReconciliationRequired = decoded.legacyReconciliationRequired,
+                        legacyReasonMessage = decoded.legacyReasonMessage,
+                        legacyReconciliationAcknowledged = decoded.legacyReconciliationAcknowledged,
+                        draftVersion = stored.draftVersion.coerceAtLeast(1L),
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -759,31 +995,48 @@ class FawateeriViewModel private constructor(
 
     private fun persistInvoiceDraftIfRoomBacked(draft: InvoiceEditorDraftState) {
         val localRepo = ledgerRepository ?: return
+        val epochCounter = if (draft.isEditingExisting) editInvoiceDraftEpoch else newInvoiceDraftEpoch
+        val capturedEpoch = epochCounter.get()
+        val draftKind = if (draft.isEditingExisting) LocalDraftKind.EDIT_INVOICE else LocalDraftKind.NEW_INVOICE
         viewModelScope.launch {
             try {
-                localRepo.saveInvoiceDraft(
-                    workspaceId = workspaceId,
-                    isEditingExisting = draft.isEditingExisting,
-                    routeId = draft.editorRouteId,
-                    editingRecordId = draft.editingInvoiceId,
-                    payload = LocalOperationCodec.DurableInvoiceDraftPayload(
-                        rows = draft.rows,
-                        nextRowId = draft.nextRowId,
-                        currencyCode = draft.currencyCode,
-                        customCurrencyLabel = draft.customCurrencyLabel,
-                        analysisExpanded = draft.analysisExpanded,
-                        notes = draft.notes,
-                        hasReceiptPhoto = draft.hasReceiptPhoto,
-                        receiptPhotoUri = draft.receiptPhotoUri,
-                        invoiceDateMs = draft.invoiceDateMs,
-                        legacyReconciliationRequired = draft.legacyReconciliationRequired,
-                        legacyReasonMessage = draft.legacyReasonMessage,
-                        legacyReconciliationAcknowledged = draft.legacyReconciliationAcknowledged,
-                    ),
-                    stagedReceiptRef = draft.stagedReceiptRef,
-                    committedReceiptRef = draft.committedReceiptRef,
-                    draftVersion = draft.draftVersion,
-                )
+                onBeforeDraftPersist?.invoke(draftKind, draft.draftVersion)
+                invoiceDraftIoMutex.withLock {
+                    if (!isSessionStillAuthoritative()) return@withLock
+                    if (epochCounter.get() != capturedEpoch) return@withLock
+                    val current = _invoiceEditorDraft.value ?: return@withLock
+                    if (current.editorRouteId != draft.editorRouteId ||
+                        current.isEditingExisting != draft.isEditingExisting ||
+                        current.editingInvoiceId != draft.editingInvoiceId
+                    ) {
+                        return@withLock
+                    }
+                    localRepo.saveInvoiceDraftIfCurrent(
+                        workspaceId = workspaceId,
+                        isEditingExisting = draft.isEditingExisting,
+                        routeId = draft.editorRouteId,
+                        editingRecordId = draft.editingInvoiceId,
+                        payload = LocalOperationCodec.DurableInvoiceDraftPayload(
+                            rows = draft.rows,
+                            nextRowId = draft.nextRowId,
+                            currencyCode = draft.currencyCode,
+                            customCurrencyLabel = draft.customCurrencyLabel,
+                            analysisExpanded = draft.analysisExpanded,
+                            notes = draft.notes,
+                            hasReceiptPhoto = draft.hasReceiptPhoto,
+                            receiptPhotoUri = draft.receiptPhotoUri,
+                            invoiceDateMs = draft.invoiceDateMs,
+                            legacyReconciliationRequired = draft.legacyReconciliationRequired,
+                            legacyReasonMessage = draft.legacyReasonMessage,
+                            legacyReconciliationAcknowledged = draft.legacyReconciliationAcknowledged,
+                            workspaceOwnerId = currentUserId,
+                            editingInvoiceId = draft.editingInvoiceId,
+                        ),
+                        stagedReceiptRef = draft.stagedReceiptRef,
+                        committedReceiptRef = draft.committedReceiptRef,
+                        draftVersion = draft.draftVersion,
+                    )
+                }
             } catch (_: Exception) {
                 // Best-effort durable draft autosave never blocks typing.
             }
@@ -793,6 +1046,7 @@ class FawateeriViewModel private constructor(
     fun navigateBackFromInvoiceEditor() {
         if (!isSessionStillAuthoritative()) return
         val current = _invoiceEditorDraft.value
+        val hasActiveOperation = _isSaving.value || _activeOperationOwner.value != null
         if (current != null && !current.isEditingExisting) {
             val hasPending = synchronized(pendingCreateLock) { pendingCreateOperation != null }
             if (hasPending) {
@@ -800,16 +1054,72 @@ class FawateeriViewModel private constructor(
             } else {
                 clearPendingCreateSession()
                 retainedPendingNewInvoiceDraft = null
+                newInvoiceDraftEpoch.incrementAndGet()
+                if (_draftRecoveryPrompt.value?.draftKind == LocalDraftKind.NEW_INVOICE) {
+                    _draftRecoveryPrompt.value = null
+                }
+                val stagedToCheck = current.stagedReceiptRef
+                val committedRef = current.committedReceiptRef
                 ledgerRepository?.let { localRepo ->
                     viewModelScope.launch {
-                        runCatching { localRepo.clearInvoiceDraft(workspaceId, isEditingExisting = false) }
+                        invoiceDraftIoMutex.withLock {
+                            val clearedStaged = runCatching {
+                                localRepo.clearInvoiceDraftIfCurrent(workspaceId, isEditingExisting = false)
+                            }.getOrNull()
+                            if (!hasActiveOperation) {
+                                val candidates = linkedSetOf<String>()
+                                if (!stagedToCheck.isNullOrBlank() && stagedToCheck != committedRef) {
+                                    candidates.add(stagedToCheck)
+                                }
+                                if (!clearedStaged.isNullOrBlank() && clearedStaged != committedRef) {
+                                    candidates.add(clearedStaged)
+                                }
+                                for (ref in candidates) {
+                                    runCatching {
+                                        localRepo.receiptCustody.deleteIfUnreferenced(
+                                            workspaceId = workspaceId,
+                                            ownerScopeId = currentUserId,
+                                            receiptRef = ref,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         } else if (current != null && current.isEditingExisting) {
+            editInvoiceDraftEpoch.incrementAndGet()
+            if (_draftRecoveryPrompt.value?.draftKind == LocalDraftKind.EDIT_INVOICE) {
+                _draftRecoveryPrompt.value = null
+            }
+            val stagedToCheck = current.stagedReceiptRef
+            val committedRef = current.committedReceiptRef
             ledgerRepository?.let { localRepo ->
                 viewModelScope.launch {
-                    runCatching { localRepo.clearInvoiceDraft(workspaceId, isEditingExisting = true) }
+                    invoiceDraftIoMutex.withLock {
+                        val clearedStaged = runCatching {
+                            localRepo.clearInvoiceDraftIfCurrent(workspaceId, isEditingExisting = true)
+                        }.getOrNull()
+                        if (!hasActiveOperation) {
+                            val candidates = linkedSetOf<String>()
+                            if (!stagedToCheck.isNullOrBlank() && stagedToCheck != committedRef) {
+                                candidates.add(stagedToCheck)
+                            }
+                            if (!clearedStaged.isNullOrBlank() && clearedStaged != committedRef) {
+                                candidates.add(clearedStaged)
+                            }
+                            for (ref in candidates) {
+                                runCatching {
+                                    localRepo.receiptCustody.deleteIfUnreferenced(
+                                        workspaceId = workspaceId,
+                                        ownerScopeId = currentUserId,
+                                        receiptRef = ref,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -820,7 +1130,8 @@ class FawateeriViewModel private constructor(
         if (!isSessionStillAuthoritative()) return
         val current = _incomeEntryDraft.value
         val hasPending = synchronized(pendingIncomeLock) { pendingIncomeOperation != null }
-        val nextDraft = if (hasPending || current.amountText.isNotEmpty() || current.periodTouchedByUser) {
+        val reuseInMemory = hasPending || current.amountText.isNotEmpty() || current.periodTouchedByUser
+        val nextDraft = if (reuseInMemory) {
             current
         } else {
             current.copy(
@@ -830,6 +1141,51 @@ class FawateeriViewModel private constructor(
         }
         _incomeEntryDraft.value = nextDraft
         _activeRoute.value = AuthenticatedRoute.IncomeEntry(nextDraft.incomeRouteId)
+        if (_draftRecoveryPrompt.value?.draftKind == LocalDraftKind.INCOME_ENTRY) {
+            _draftRecoveryPrompt.value = null
+        }
+
+        val localRepo = ledgerRepository
+        if (localRepo != null && !reuseInMemory) {
+            val openEpoch = incomeDraftEpoch.incrementAndGet()
+            val expectedRouteId = nextDraft.incomeRouteId
+            val initialVersion = nextDraft.draftVersion
+            viewModelScope.launch {
+                incomeDraftIoMutex.withLock {
+                    if (!isSessionStillAuthoritative() || incomeDraftEpoch.get() != openEpoch) return@withLock
+                    val currentRoute = _activeRoute.value as? AuthenticatedRoute.IncomeEntry ?: return@withLock
+                    if (currentRoute.incomeRouteId != expectedRouteId) return@withLock
+                    val liveDraft = _incomeEntryDraft.value
+                    if (liveDraft.incomeRouteId != expectedRouteId || liveDraft.draftVersion != initialVersion) {
+                        return@withLock
+                    }
+
+                    val stored = runCatching { localRepo.getIncomeDraft(workspaceId) }.getOrNull() ?: return@withLock
+                    val decoded = LocalOperationCodec.decodeIncomeDraft(stored.payloadJson)
+                    val ownerValid = decoded != null &&
+                        stored.workspaceId == workspaceId &&
+                        (decoded.workspaceOwnerId == null || decoded.workspaceOwnerId == currentUserId)
+
+                    if (decoded == null || !ownerValid) {
+                        _draftRecoveryPrompt.value = DraftRecoveryPromptState(
+                            draftKind = LocalDraftKind.INCOME_ENTRY,
+                            editingRecordId = null,
+                            message = "تعذر استعادة مسودة الدخل السابقة لعدم اكتمال بياناتها؛ يمكنك تجاهلها أو حذفها.",
+                        )
+                        return@withLock
+                    }
+
+                    _incomeEntryDraft.value = IncomeEntryDraftState(
+                        incomeRouteId = expectedRouteId,
+                        amountText = decoded.amountText,
+                        period = decoded.period,
+                        periodTouchedByUser = decoded.periodTouchedByUser,
+                        intendedRecordedAtMs = decoded.intendedRecordedAtMs,
+                        draftVersion = stored.draftVersion.coerceAtLeast(1L),
+                    )
+                }
+            }
+        }
     }
 
     fun updateIncomeDraftAmount(amountText: String) {
@@ -861,21 +1217,48 @@ class FawateeriViewModel private constructor(
 
     private fun persistIncomeDraftIfRoomBacked(draft: IncomeEntryDraftState) {
         val localRepo = ledgerRepository ?: return
+        val capturedEpoch = incomeDraftEpoch.get()
         viewModelScope.launch {
             try {
-                localRepo.saveIncomeDraft(
-                    workspaceId = workspaceId,
-                    routeId = draft.incomeRouteId,
-                    payload = LocalOperationCodec.DurableIncomeDraftPayload(
-                        amountText = draft.amountText,
-                        period = draft.period,
-                        periodTouchedByUser = draft.periodTouchedByUser,
-                        intendedRecordedAtMs = draft.intendedRecordedAtMs,
-                    ),
-                    draftVersion = draft.draftVersion,
-                )
+                onBeforeDraftPersist?.invoke(LocalDraftKind.INCOME_ENTRY, draft.draftVersion)
+                incomeDraftIoMutex.withLock {
+                    if (!isSessionStillAuthoritative()) return@withLock
+                    if (incomeDraftEpoch.get() != capturedEpoch) return@withLock
+                    if (_incomeEntryDraft.value.incomeRouteId != draft.incomeRouteId) return@withLock
+                    localRepo.saveIncomeDraftIfCurrent(
+                        workspaceId = workspaceId,
+                        routeId = draft.incomeRouteId,
+                        payload = LocalOperationCodec.DurableIncomeDraftPayload(
+                            amountText = draft.amountText,
+                            period = draft.period,
+                            periodTouchedByUser = draft.periodTouchedByUser,
+                            intendedRecordedAtMs = draft.intendedRecordedAtMs,
+                            workspaceOwnerId = currentUserId,
+                        ),
+                        draftVersion = draft.draftVersion,
+                    )
+                }
             } catch (_: Exception) {
                 // Best-effort durable draft autosave.
+            }
+        }
+    }
+
+    fun discardIncomeDraft(defaultPeriod: CyclePeriod = _incomeEntryDraft.value.period) {
+        if (!isSessionStillAuthoritative()) return
+        incomeDraftEpoch.incrementAndGet()
+        if (_draftRecoveryPrompt.value?.draftKind == LocalDraftKind.INCOME_ENTRY) {
+            _draftRecoveryPrompt.value = null
+        }
+        _incomeEntryDraft.value = IncomeEntryDraftState(
+            incomeRouteId = nextRouteId("income"),
+            period = defaultPeriod,
+        )
+        ledgerRepository?.let { localRepo ->
+            viewModelScope.launch {
+                incomeDraftIoMutex.withLock {
+                    runCatching { localRepo.clearIncomeDraftIfCurrent(workspaceId) }
+                }
             }
         }
     }
@@ -1328,8 +1711,19 @@ class FawateeriViewModel private constructor(
                     }
 
                     result.onSuccess {
-                        runCatching {
-                            localRepo.clearInvoiceDraft(workspaceId, isEditingExisting = resolvedEditId != null)
+                        val isEdit = resolvedEditId != null
+                        val routeStillOwned = shouldRouteBackOnCompletion(ownerToken)
+                        if (routeStillOwned) {
+                            if (isEdit) editInvoiceDraftEpoch.incrementAndGet() else newInvoiceDraftEpoch.incrementAndGet()
+                        }
+                        invoiceDraftIoMutex.withLock {
+                            runCatching {
+                                localRepo.clearInvoiceDraftIfCurrent(
+                                    workspaceId = workspaceId,
+                                    isEditingExisting = isEdit,
+                                    expectedMaxDraftVersion = ownerToken?.submittedDraftVersion,
+                                )
+                            }
                         }
                         val nextCommittedRef = if (hasReceiptPhoto) receiptPhotoUri else null
                         onCommittedReceiptCleanup?.invoke(previousCommittedReceiptRef, nextCommittedRef)
@@ -1339,7 +1733,7 @@ class FawateeriViewModel private constructor(
                             else -> "تم تحديث الفاتورة"
                         }
                         _events.tryEmit(msg)
-                        if (shouldRouteBackOnCompletion(ownerToken)) {
+                        if (routeStillOwned) {
                             if (ownerToken != null) {
                                 _invoiceEditorDraft.value = null
                                 _activeRoute.value = AuthenticatedRoute.Main(MainTab.INVOICES)
@@ -1416,12 +1810,24 @@ class FawateeriViewModel private constructor(
                         return@launch
                     }
                     result.onSuccess {
+                        val routeStillOwned = shouldRouteBackOnCompletion(ownerToken)
+                        if (routeStillOwned) {
+                            editInvoiceDraftEpoch.incrementAndGet()
+                        }
                         localRepo?.let {
-                            runCatching { it.clearInvoiceDraft(workspaceId, isEditingExisting = true) }
+                            invoiceDraftIoMutex.withLock {
+                                runCatching {
+                                    it.clearInvoiceDraftIfCurrent(
+                                        workspaceId = workspaceId,
+                                        isEditingExisting = true,
+                                        expectedMaxDraftVersion = ownerToken?.submittedDraftVersion,
+                                    )
+                                }
+                            }
                         }
                         onDeletedReceiptCleanup?.invoke(committedReceiptRef)
                         _events.tryEmit("تم حذف الفاتورة")
-                        if (shouldRouteBackOnCompletion(ownerToken)) {
+                        if (routeStillOwned) {
                             if (ownerToken != null) {
                                 _invoiceEditorDraft.value = null
                                 _activeRoute.value = AuthenticatedRoute.Main(MainTab.INVOICES)
@@ -1727,7 +2133,18 @@ class FawateeriViewModel private constructor(
                     }
 
                     result.onSuccess {
-                        runCatching { localRepo.clearIncomeDraft(workspaceId) }
+                        val routeStillOwned = shouldRouteBackOnCompletion(ownerToken)
+                        if (routeStillOwned) {
+                            incomeDraftEpoch.incrementAndGet()
+                        }
+                        incomeDraftIoMutex.withLock {
+                            runCatching {
+                                localRepo.clearIncomeDraftIfCurrent(
+                                    workspaceId = workspaceId,
+                                    expectedMaxDraftVersion = ownerToken?.submittedDraftVersion,
+                                )
+                            }
+                        }
                         periodSelectionSeq.incrementAndGet()
                         _localPeriodOverride.value = periodType
                         val msg = if (isGuestMode) {
@@ -1736,7 +2153,7 @@ class FawateeriViewModel private constructor(
                             "تمت إضافة الدخل وبدء الدورة الجديدة"
                         }
                         _events.tryEmit(msg)
-                        if (shouldRouteBackOnCompletion(ownerToken)) {
+                        if (routeStillOwned) {
                             _incomeEntryDraft.value = IncomeEntryDraftState(
                                 incomeRouteId = nextRouteId("income"),
                                 period = periodType,

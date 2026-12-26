@@ -61,6 +61,12 @@ class LedgerRepository(
     fun observeWorkspaceSnapshot(workspaceId: String): Flow<LocalWorkspaceSnapshot> =
         localRepository.observeWorkspaceSnapshot(workspaceId)
 
+    suspend fun readWorkspaceSnapshotAtomically(
+        workspaceId: String,
+        expectedAccountUid: String? = null,
+    ): LocalWorkspaceSnapshot =
+        localRepository.readWorkspaceSnapshotAtomically(workspaceId, expectedAccountUid)
+
     fun observeInvoicesWithCoverage(workspaceId: String): Flow<InvoiceObservation> =
         localRepository.observeWorkspaceSnapshot(workspaceId).map { snap ->
             val ws = snap.workspace
@@ -272,6 +278,26 @@ class LedgerRepository(
         onProgress = onProgress,
     )
 
+    suspend fun saveInvoiceDraftIfCurrent(
+        workspaceId: String,
+        isEditingExisting: Boolean,
+        routeId: String,
+        editingRecordId: String?,
+        payload: LocalOperationCodec.DurableInvoiceDraftPayload,
+        stagedReceiptRef: String?,
+        committedReceiptRef: String?,
+        draftVersion: Long,
+    ): Boolean = localRepository.saveInvoiceDraftIfCurrent(
+        workspaceId = workspaceId,
+        draftKind = if (isEditingExisting) LocalDraftKind.EDIT_INVOICE else LocalDraftKind.NEW_INVOICE,
+        routeId = routeId,
+        editingRecordId = editingRecordId,
+        payload = payload,
+        stagedReceiptRef = stagedReceiptRef,
+        committedReceiptRef = committedReceiptRef,
+        draftVersion = draftVersion,
+    )
+
     suspend fun saveInvoiceDraft(
         workspaceId: String,
         isEditingExisting: Boolean,
@@ -282,9 +308,9 @@ class LedgerRepository(
         committedReceiptRef: String?,
         draftVersion: Long,
     ) {
-        localRepository.saveInvoiceDraft(
+        saveInvoiceDraftIfCurrent(
             workspaceId = workspaceId,
-            draftKind = if (isEditingExisting) LocalDraftKind.EDIT_INVOICE else LocalDraftKind.NEW_INVOICE,
+            isEditingExisting = isEditingExisting,
             routeId = routeId,
             editingRecordId = editingRecordId,
             payload = payload,
@@ -294,11 +320,18 @@ class LedgerRepository(
         )
     }
 
+    suspend fun clearInvoiceDraftIfCurrent(
+        workspaceId: String,
+        isEditingExisting: Boolean,
+        expectedMaxDraftVersion: Long? = null,
+    ): String? = localRepository.clearInvoiceDraftIfCurrent(
+        workspaceId = workspaceId,
+        draftKind = if (isEditingExisting) LocalDraftKind.EDIT_INVOICE else LocalDraftKind.NEW_INVOICE,
+        expectedMaxDraftVersion = expectedMaxDraftVersion,
+    )
+
     suspend fun clearInvoiceDraft(workspaceId: String, isEditingExisting: Boolean) {
-        localRepository.clearInvoiceDraft(
-            workspaceId = workspaceId,
-            draftKind = if (isEditingExisting) LocalDraftKind.EDIT_INVOICE else LocalDraftKind.NEW_INVOICE,
-        )
+        clearInvoiceDraftIfCurrent(workspaceId, isEditingExisting, expectedMaxDraftVersion = null)
     }
 
     suspend fun getInvoiceDraft(workspaceId: String, isEditingExisting: Boolean) =
@@ -307,13 +340,25 @@ class LedgerRepository(
             draftKind = if (isEditingExisting) LocalDraftKind.EDIT_INVOICE else LocalDraftKind.NEW_INVOICE,
         )
 
+    suspend fun saveIncomeDraftIfCurrent(
+        workspaceId: String,
+        routeId: String,
+        payload: LocalOperationCodec.DurableIncomeDraftPayload,
+        draftVersion: Long,
+    ): Boolean = localRepository.saveIncomeDraftIfCurrent(
+        workspaceId = workspaceId,
+        routeId = routeId,
+        payload = payload,
+        draftVersion = draftVersion,
+    )
+
     suspend fun saveIncomeDraft(
         workspaceId: String,
         routeId: String,
         payload: LocalOperationCodec.DurableIncomeDraftPayload,
         draftVersion: Long,
     ) {
-        localRepository.saveIncomeDraft(
+        saveIncomeDraftIfCurrent(
             workspaceId = workspaceId,
             routeId = routeId,
             payload = payload,
@@ -321,8 +366,16 @@ class LedgerRepository(
         )
     }
 
+    suspend fun clearIncomeDraftIfCurrent(
+        workspaceId: String,
+        expectedMaxDraftVersion: Long? = null,
+    ): Boolean = localRepository.clearIncomeDraftIfCurrent(
+        workspaceId = workspaceId,
+        expectedMaxDraftVersion = expectedMaxDraftVersion,
+    )
+
     suspend fun clearIncomeDraft(workspaceId: String) {
-        localRepository.clearIncomeDraft(workspaceId)
+        clearIncomeDraftIfCurrent(workspaceId, expectedMaxDraftVersion = null)
     }
 
     suspend fun getIncomeDraft(workspaceId: String) =

@@ -41,6 +41,12 @@ object LocalOperationCodec {
         val originalCreatedAtNanos: Int?,
         val legacyFingerprint: String?,
         val lineItems: List<NormalizedLineIntent>,
+        val intentSeq: Long? = null,
+        val dependsOnOperationId: String? = null,
+        val previousCommittedReceiptRef: String? = null,
+        val previousCommittedReceiptSha256: String? = null,
+        val targetLocalGeneration: Long? = null,
+        val hasExplicitPreviousReceiptMetadata: Boolean = false,
     ) {
         fun toNormalizedCreateIntent(): NormalizedInvoiceCreateIntent = NormalizedInvoiceCreateIntent(
             invoiceDateMs = invoiceDateMs,
@@ -90,6 +96,8 @@ object LocalOperationCodec {
         val source: String?,
         val recordedAtMs: Long,
         val updatesSelectedPeriod: Boolean,
+        val intentSeq: Long? = null,
+        val targetLocalGeneration: Long? = null,
     ) {
         fun toNormalizedCreateIntent(): NormalizedIncomeCreateIntent = NormalizedIncomeCreateIntent(
             amountMinor = amountMinor,
@@ -119,6 +127,9 @@ object LocalOperationCodec {
         val legacyReconciliationRequired: Boolean,
         val legacyReasonMessage: String?,
         val legacyReconciliationAcknowledged: Boolean,
+        val pendingInvoiceId: String? = null,
+        val workspaceOwnerId: String? = null,
+        val editingInvoiceId: String? = null,
     )
 
     data class DurableIncomeDraftPayload(
@@ -126,7 +137,18 @@ object LocalOperationCodec {
         val period: CyclePeriod,
         val periodTouchedByUser: Boolean,
         val intendedRecordedAtMs: Long?,
+        val pendingIncomeId: String? = null,
+        val workspaceOwnerId: String? = null,
     )
+
+    data class OutboxReceiptRefExtraction(
+        val receiptRef: String?,
+        val previousCommittedReceiptRef: String?,
+        val isLegacyWithoutPreviousReceiptMetadata: Boolean,
+    ) {
+        fun referencesExact(candidateRef: String): Boolean =
+            receiptRef == candidateRef || previousCommittedReceiptRef == candidateRef
+    }
 
     // ---- String List (Categories) ----
 
@@ -169,6 +191,20 @@ object LocalOperationCodec {
                 )
             },
         )
+        if (payload.intentSeq != null) map["intentSeq"] = payload.intentSeq
+        if (payload.dependsOnOperationId != null) map["dependsOnOperationId"] = payload.dependsOnOperationId
+        if (payload.previousCommittedReceiptRef != null) {
+            map["previousCommittedReceiptRef"] = payload.previousCommittedReceiptRef
+        }
+        if (payload.previousCommittedReceiptSha256 != null) {
+            map["previousCommittedReceiptSha256"] = payload.previousCommittedReceiptSha256
+        }
+        if (payload.targetLocalGeneration != null) {
+            map["targetLocalGeneration"] = payload.targetLocalGeneration
+        }
+        if (payload.hasExplicitPreviousReceiptMetadata) {
+            map["hasExplicitPreviousReceiptMetadata"] = true
+        }
         return encodeJsonValue(map)
     }
 
@@ -213,6 +249,12 @@ object LocalOperationCodec {
             originalCreatedAtNanos = optionalLong(obj["originalCreatedAtNanos"])?.toInt(),
             legacyFingerprint = optionalString(obj["legacyFingerprint"]),
             lineItems = lines,
+            intentSeq = optionalLong(obj["intentSeq"]),
+            dependsOnOperationId = optionalString(obj["dependsOnOperationId"]),
+            previousCommittedReceiptRef = optionalString(obj["previousCommittedReceiptRef"]),
+            previousCommittedReceiptSha256 = optionalString(obj["previousCommittedReceiptSha256"]),
+            targetLocalGeneration = optionalLong(obj["targetLocalGeneration"]),
+            hasExplicitPreviousReceiptMetadata = optionalBoolean(obj["hasExplicitPreviousReceiptMetadata"]) ?: false,
         )
     }
 
@@ -229,6 +271,8 @@ object LocalOperationCodec {
             "recordedAtMs" to payload.recordedAtMs,
             "updatesSelectedPeriod" to payload.updatesSelectedPeriod,
         )
+        if (payload.intentSeq != null) map["intentSeq"] = payload.intentSeq
+        if (payload.targetLocalGeneration != null) map["targetLocalGeneration"] = payload.targetLocalGeneration
         return encodeJsonValue(map)
     }
 
@@ -245,6 +289,8 @@ object LocalOperationCodec {
             source = optionalString(obj["source"]),
             recordedAtMs = requireLong(obj["recordedAtMs"]),
             updatesSelectedPeriod = optionalBoolean(obj["updatesSelectedPeriod"]) ?: true,
+            intentSeq = optionalLong(obj["intentSeq"]),
+            targetLocalGeneration = optionalLong(obj["targetLocalGeneration"]),
         )
     }
 
@@ -319,6 +365,9 @@ object LocalOperationCodec {
             "legacyReasonMessage" to draft.legacyReasonMessage,
             "legacyReconciliationAcknowledged" to draft.legacyReconciliationAcknowledged,
         )
+        if (draft.pendingInvoiceId != null) map["pendingInvoiceId"] = draft.pendingInvoiceId
+        if (draft.workspaceOwnerId != null) map["workspaceOwnerId"] = draft.workspaceOwnerId
+        if (draft.editingInvoiceId != null) map["editingInvoiceId"] = draft.editingInvoiceId
         return encodeJsonValue(map)
     }
 
@@ -349,6 +398,9 @@ object LocalOperationCodec {
                 legacyReconciliationRequired = optionalBoolean(obj["legacyReconciliationRequired"]) ?: false,
                 legacyReasonMessage = optionalString(obj["legacyReasonMessage"]),
                 legacyReconciliationAcknowledged = optionalBoolean(obj["legacyReconciliationAcknowledged"]) ?: true,
+                pendingInvoiceId = optionalString(obj["pendingInvoiceId"]),
+                workspaceOwnerId = optionalString(obj["workspaceOwnerId"]),
+                editingInvoiceId = optionalString(obj["editingInvoiceId"]),
             )
         }.getOrNull()
     }
@@ -360,19 +412,107 @@ object LocalOperationCodec {
             "periodTouchedByUser" to draft.periodTouchedByUser,
             "intendedRecordedAtMs" to draft.intendedRecordedAtMs,
         )
+        if (draft.pendingIncomeId != null) map["pendingIncomeId"] = draft.pendingIncomeId
+        if (draft.workspaceOwnerId != null) map["workspaceOwnerId"] = draft.workspaceOwnerId
         return encodeJsonValue(map)
     }
 
     fun decodeIncomeDraft(json: String): DurableIncomeDraftPayload? {
         return runCatching {
             val obj = parseJson(json) as? Map<*, *> ?: return null
+            val periodRaw = optionalString(obj["period"]) ?: return null
+            val parsedPeriod = CyclePeriod.fromWireStrict(periodRaw) ?: return null
             DurableIncomeDraftPayload(
                 amountText = optionalString(obj["amountText"]).orEmpty(),
-                period = CyclePeriod.fromWire(optionalString(obj["period"])),
+                period = parsedPeriod,
                 periodTouchedByUser = optionalBoolean(obj["periodTouchedByUser"]) ?: false,
                 intendedRecordedAtMs = optionalLong(obj["intendedRecordedAtMs"]),
+                pendingIncomeId = optionalString(obj["pendingIncomeId"]),
+                workspaceOwnerId = optionalString(obj["workspaceOwnerId"]),
             )
         }.getOrNull()
+    }
+
+    // ---- Exact Outbox Sequence & Receipt Custody Extraction ----
+
+    private val SEQUENCED_OP_ID_REGEX = Regex("^op_([0-9]{16})_[0-9a-f]+$")
+
+    fun extractOutboxSequence(op: LocalOutboxOperationEntity): Long? {
+        val idMatch = SEQUENCED_OP_ID_REGEX.matchEntire(op.operationId)
+        if (idMatch != null) {
+            return idMatch.groupValues[1].toLongOrNull()?.takeIf { it > 0L }
+        }
+        return runCatching {
+            val obj = parseJson(op.payloadJson) as? Map<*, *> ?: return null
+            optionalLong(obj["intentSeq"])?.takeIf { it > 0L }
+                ?: optionalLong(obj["clientSeq"])?.takeIf { it > 0L }
+        }.getOrNull()
+    }
+
+    fun extractOperationIdSequence(operationId: String): Long? {
+        val idMatch = SEQUENCED_OP_ID_REGEX.matchEntire(operationId) ?: return null
+        return idMatch.groupValues[1].toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    fun sortOutboxChronologically(ops: List<LocalOutboxOperationEntity>): List<LocalOutboxOperationEntity> =
+        ops.sortedWith { a, b ->
+            val seqA = extractOutboxSequence(a)
+            val seqB = extractOutboxSequence(b)
+            when {
+                seqA != null && seqB != null -> {
+                    val cmp = seqA.compareTo(seqB)
+                    if (cmp != 0) cmp else a.operationId.compareTo(b.operationId)
+                }
+                seqA == null && seqB != null -> -1 // Legacy pre-upgrade op predates sequenced ops
+                seqA != null && seqB == null -> 1
+                else -> {
+                    val timeCmp = a.createdAtMs.compareTo(b.createdAtMs)
+                    if (timeCmp != 0) timeCmp else a.operationId.compareTo(b.operationId)
+                }
+            }
+        }
+
+    fun extractReferencedReceiptRefs(op: LocalOutboxOperationEntity): OutboxReceiptRefExtraction {
+        if (op.targetType != LocalOutboxTargetType.INVOICE) {
+            return OutboxReceiptRefExtraction(
+                receiptRef = null,
+                previousCommittedReceiptRef = null,
+                isLegacyWithoutPreviousReceiptMetadata = false,
+            )
+        }
+        val parsed = runCatching { parseJson(op.payloadJson) as? Map<*, *> }.getOrNull()
+            ?: return OutboxReceiptRefExtraction(
+                receiptRef = null,
+                previousCommittedReceiptRef = null,
+                isLegacyWithoutPreviousReceiptMetadata = true,
+            )
+        val currentRef = optionalString(parsed["receiptRef"])?.trim()?.takeIf { it.isNotEmpty() }
+        val prevRef = optionalString(parsed["previousCommittedReceiptRef"])?.trim()?.takeIf { it.isNotEmpty() }
+        val hasExplicitMeta = optionalBoolean(parsed["hasExplicitPreviousReceiptMetadata"]) ?: false
+        val isLegacyMutatingOp = !hasExplicitMeta && (
+            op.operationType == LocalOutboxOpType.UPDATE ||
+                op.operationType == LocalOutboxOpType.UPGRADE_V1_TO_V2 ||
+                op.operationType == LocalOutboxOpType.DELETE
+            )
+        return OutboxReceiptRefExtraction(
+            receiptRef = currentRef,
+            previousCommittedReceiptRef = prevRef,
+            isLegacyWithoutPreviousReceiptMetadata = isLegacyMutatingOp,
+        )
+    }
+
+    fun attachPreviousCommittedReceiptToInvoicePayload(
+        payloadJson: String,
+        previousCommittedReceiptRef: String,
+        previousCommittedReceiptSha256: String? = null,
+    ): String {
+        val decoded = decodeInvoicePayload(payloadJson)
+        val updated = decoded.copy(
+            previousCommittedReceiptRef = decoded.previousCommittedReceiptRef ?: previousCommittedReceiptRef,
+            previousCommittedReceiptSha256 = decoded.previousCommittedReceiptSha256 ?: previousCommittedReceiptSha256,
+            hasExplicitPreviousReceiptMetadata = true,
+        )
+        return encodeInvoicePayload(updated)
     }
 
     // ---- Pure Kotlin JSON Serializer ----

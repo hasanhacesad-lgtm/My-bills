@@ -19,6 +19,8 @@ import com.example.data.RawDocumentLookupResult
 import com.example.data.ReceiptAttachmentStore
 import com.example.data.local.FawateeriLocalDatabase
 import com.example.data.local.LocalLedgerRepository
+import com.example.data.local.LocalOperationCodec
+import com.example.data.local.LocalOutboxOpType
 import com.example.data.local.LocalReceiptCustody
 import com.example.data.local.LocalTransferBatchState
 import com.google.firebase.Timestamp
@@ -472,5 +474,75 @@ class GuestTransferContractTest {
         assertEquals(LocalTransferBatchState.COMPLETED, completeAlice.finalState)
         assertEquals(2, localRepo.observeWorkspaceSnapshot(wsAlice.workspaceId).first().invoices.size)
         assertEquals(0, localRepo.observeWorkspaceSnapshot(wsBob.workspaceId).first().invoices.size)
+    }
+
+    @Test
+    fun b3_guestTransferEnqueuesMonotonicIntentSeq_andPreservesConcurrentManualPeriodSelection() = runBlocking {
+        val day1 = 1_750_000_000_000L
+        val uid = "uid_transfer_seq"
+        val database = openFileDb()
+        val custody = LocalReceiptCustody(database.localLedgerDao(), filesDir) { day1 }
+        val localRepo = LocalLedgerRepository(database, custody) { day1 }
+        val invDs = TransferFakeInvoiceDataSource()
+        val incDs = TransferFakeIncomeDataSource()
+        val remote = FawateeriRepository(db = null, auth = null, invoiceDataSource = invDs, currentUidProvider = { uid }, incomeDataSource = incDs)
+        val sync = LedgerSyncCoordinator(localRepo, remote, clockMs = { day1 })
+        val transfer = GuestTransferCoordinator(localRepo, sync, clockMs = { day1 })
+
+        val guestWs = localRepo.selectGuestMode()
+        localRepo.addIncomeLocal(
+            workspaceId = guestWs.workspaceId,
+            accountUid = null,
+            amount = 800.0,
+            periodType = CyclePeriod.MONTHLY,
+            cycleLabel = "ضيف قديم",
+            cycleStartLabel = "1 حزيران",
+            source = null,
+            recordedAtMs = day1,
+        ).getOrThrow()
+        localRepo.createInvoiceLocal(
+            workspaceId = guestWs.workspaceId,
+            accountUid = null,
+            title = "فاتورة منقولة",
+            amount = 45.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = listOf(InvoiceLineItem(name = "خبز", price = 45.0, category = InvoiceCategory.GROCERIES.wireValue, quantity = 1, unitPrice = 45.0)),
+            invoiceDateMs = day1 + 1_000L,
+        ).getOrThrow()
+
+        // Account selects WEEKLY manually offline before transfer
+        val accountWs = localRepo.selectAccountMode(uid)
+        localRepo.updateSelectedPeriodLocal(accountWs.workspaceId, uid, CyclePeriod.WEEKLY).getOrThrow()
+
+        // Pause transfer right after enqueuing by failing remote batch temporarily
+        invDs.failNextWriteAfterCommit = true
+        val partial = transfer.executeConsentedTransfer(
+            guestWorkspaceId = guestWs.workspaceId,
+            targetAccountUid = uid,
+            targetAccountWorkspaceId = accountWs.workspaceId,
+        )
+        assertEquals(LocalTransferBatchState.PARTIAL_PAUSED, partial.finalState)
+
+        // Inspect queued transfer outbox op: must carry deterministic op_tr_ ID + positive monotonic intentSeq + explicit prev receipt metadata
+        val remainingOps = database.localLedgerDao().getUnconfirmedOutbox(accountWs.workspaceId)
+        assertTrue(remainingOps.any { it.operationId.startsWith("op_tr_") })
+        val trInvOp = remainingOps.first { it.operationId.startsWith("op_tr_") && it.operationType == LocalOutboxOpType.CREATE }
+        val decodedTr = LocalOperationCodec.decodeInvoicePayload(trInvOp.payloadJson)
+        assertTrue("Transferred outbox op must stamp monotonic intentSeq", (decodedTr.intentSeq ?: 0L) > 0L)
+        assertTrue(decodedTr.hasExplicitPreviousReceiptMetadata)
+
+        // Resume transfer to completion
+        val completed = transfer.executeConsentedTransfer(
+            guestWorkspaceId = guestWs.workspaceId,
+            targetAccountUid = uid,
+            targetAccountWorkspaceId = accountWs.workspaceId,
+        )
+        assertEquals(LocalTransferBatchState.COMPLETED, completed.finalState)
+        assertEquals("WEEKLY", incDs.profiles[uid]?.get("selectedPeriod"))
+        assertEquals(1, invDs.parents[uid]?.size)
+        assertEquals(1, incDs.incomes[uid]?.size)
     }
 }

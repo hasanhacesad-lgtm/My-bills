@@ -1115,6 +1115,7 @@ class FawateeriRepository internal constructor(
         currencyCode: InvoiceCurrencyCode = InvoiceCurrencyCode.TRY,
         customCurrencyLabel: String? = null,
         editBase: InvoiceEditBase? = null,
+        reconcileAmbiguous: Boolean = false,
     ): Result<Unit> {
         val docPath = "users/$userId/invoices/$invoiceId"
         return try {
@@ -1186,6 +1187,48 @@ class FawateeriRepository internal constructor(
                     if (currentDecoded !is InvoiceV2Codec.DecodedParent.V2Active) {
                         throw InvoiceConflictException("تغيّرت حالة الفاتورة أو تم حذفها قبل الحفظ")
                     }
+                    val nextRevision = try {
+                        Math.addExact(expectedBaseRev, 1)
+                    } catch (e: ArithmeticException) {
+                        throw InvoiceArithmeticOverflowException("Revision overflow", e)
+                    }
+                    if (currentDecoded.revision == nextRevision && reconcileAmbiguous) {
+                        // Authoritative verification for ambiguous UPDATE retries: confirm ONLY if
+                        // server is at exact nextRevision with identical owner, itemCount, and
+                        // ordered line-item/header intent (zero unnecessary remote mutation).
+                        val existingChildrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                        requireUserId(uid)
+                        if (existingChildrenSnap.isFromCache ||
+                            existingChildrenSnap.hasPendingWrites ||
+                            existingChildrenSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+                        ) {
+                            throw InvoiceAuthoritativeReadException("تعذر التحقق من بنود الفاتورة على الخادم؛ حاول مرة أخرى.")
+                        }
+                        childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
+                        when (val asm = InvoiceV2Codec.assembleV2Invoice(currentDecoded, existingChildrenSnap.documents, uid)) {
+                            is InvoiceV2Codec.AssembleV2Result.Corrupt -> {
+                                throw InvoiceDataIntegrityException(asm.invoiceId, asm.reason)
+                            }
+                            is InvoiceV2Codec.AssembleV2Result.RevisionMismatch -> {
+                                throw InvoiceAuthoritativeReadException("بنود الفاتورة قيد المزامنة على الخادم؛ حاول مرة أخرى.")
+                            }
+                            is InvoiceV2Codec.AssembleV2Result.Success -> {
+                                val expectedIntent = normalizeCreateIntent(validated, validatedLines)
+                                val persistedIntent = buildPersistedCreateIntent(currentDecoded, asm.invoice)
+                                    ?: throw InvoiceDataIntegrityException(invoiceId, "incomplete_persisted_intent")
+                                if (currentDecoded.userId == uid &&
+                                    currentDecoded.invoiceId == invoiceId &&
+                                    currentDecoded.itemCount == expectedIntent.lineItems.size &&
+                                    persistedIntent == expectedIntent
+                                ) {
+                                    requireUserId(uid)
+                                    evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                                    return Result.success(Unit)
+                                }
+                                throw InvoiceConflictException("تم تعديل هذه الفاتورة من مكان آخر ببيانات مختلفة. أعد فتحها قبل الحفظ.")
+                            }
+                        }
+                    }
                     if (currentDecoded.revision != expectedBaseRev) {
                         throw InvoiceConflictException("تم تعديل هذه الفاتورة من مكان آخر. أعد فتحها قبل الحفظ.")
                     }
@@ -1199,12 +1242,6 @@ class FawateeriRepository internal constructor(
                         throw InvoiceAuthoritativeReadException("تعذر التحقق من بنود الفاتورة على الخادم؛ حاول مرة أخرى.")
                     }
                     childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
-
-                    val nextRevision = try {
-                        Math.addExact(expectedBaseRev, 1)
-                    } catch (e: ArithmeticException) {
-                        throw InvoiceArithmeticOverflowException("Revision overflow", e)
-                    }
 
                     val preservedCreatedAt = resolvedBase.originalCreatedAt ?: currentDecoded.createdAt
                     val parentPayload = InvoiceV2Codec.encodeV2ActiveParent(
@@ -1267,6 +1304,67 @@ class FawateeriRepository internal constructor(
                 }
 
                 InvoiceStorageFormat.LEGACY_V1 -> {
+                    // Authoritative reconciliation for ambiguous LEGACY_V1 -> V2 rev=1 upgrade retries.
+                    if (reconcileAmbiguous) {
+                        val lookup = invoiceDataSource.getInvoiceParentResult(uid, invoiceId, fromServer = true)
+                        requireUserId(uid)
+                        if (lookup.isFromCache || lookup.hasPendingWrites) {
+                            throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة ترقية الفاتورة على الخادم؛ حاول مرة أخرى.")
+                        }
+                        val raw = lookup.document
+                            ?: throw InvoiceConflictException("تم حذف الفاتورة السابقة قبل التحديث")
+                        if (raw.isFromCache || raw.hasPendingWrites) {
+                            throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة ترقية الفاتورة على الخادم؛ حاول مرة أخرى.")
+                        }
+                        parentDocsReadCount.incrementAndGet()
+                        when (val preDecoded = InvoiceV2Codec.decodeParentDocument(raw.id, raw.data, uid)) {
+                            is InvoiceV2Codec.DecodedParent.V2Active -> {
+                                if (preDecoded.userId != uid || preDecoded.invoiceId != invoiceId || preDecoded.revision != 1) {
+                                    throw InvoiceConflictException("تم تحديث الفاتورة السابقة مسبقاً من جلسة أخرى")
+                                }
+                                val existingChildrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                                requireUserId(uid)
+                                if (existingChildrenSnap.isFromCache ||
+                                    existingChildrenSnap.hasPendingWrites ||
+                                    existingChildrenSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+                                ) {
+                                    throw InvoiceAuthoritativeReadException("تعذر التحقق من بنود الفاتورة على الخادم؛ حاول مرة أخرى.")
+                                }
+                                childDocsReadCount.addAndGet(existingChildrenSnap.documents.size.toLong())
+                                when (val asm = InvoiceV2Codec.assembleV2Invoice(preDecoded, existingChildrenSnap.documents, uid)) {
+                                    is InvoiceV2Codec.AssembleV2Result.Corrupt -> {
+                                        throw InvoiceDataIntegrityException(asm.invoiceId, asm.reason)
+                                    }
+                                    is InvoiceV2Codec.AssembleV2Result.RevisionMismatch -> {
+                                        throw InvoiceAuthoritativeReadException("بنود الفاتورة قيد المزامنة على الخادم؛ حاول مرة أخرى.")
+                                    }
+                                    is InvoiceV2Codec.AssembleV2Result.Success -> {
+                                        val expectedIntent = normalizeCreateIntent(validated, validatedLines)
+                                        val persistedIntent = buildPersistedCreateIntent(preDecoded, asm.invoice)
+                                            ?: throw InvoiceDataIntegrityException(invoiceId, "incomplete_persisted_intent")
+                                        if (preDecoded.itemCount == expectedIntent.lineItems.size &&
+                                            persistedIntent == expectedIntent
+                                        ) {
+                                            requireUserId(uid)
+                                            evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                                            return Result.success(Unit)
+                                        }
+                                        throw InvoiceConflictException("تم تحديث الفاتورة السابقة مسبقاً ببيانات مختلفة")
+                                    }
+                                }
+                            }
+                            is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                                throw InvoiceConflictException("تم حذف الفاتورة السابقة قبل التحديث")
+                            }
+                            is InvoiceV2Codec.DecodedParent.Invalid -> {
+                                throw InvoiceDataIntegrityException(preDecoded.invoiceId, preDecoded.reason)
+                            }
+                            is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                                // Still Legacy V1 on server -> fall through to atomic CAS upgrade.
+                            }
+                        }
+                    }
+
                     // Explicit compare-and-set atomic upgrade from Legacy V1 -> V2 revision 1
                     val expectedFingerprint = resolvedBase.legacyFingerprint
                     requireUserId(uid)
@@ -1325,6 +1423,7 @@ class FawateeriRepository internal constructor(
         userId: String,
         invoiceId: String,
         editBase: InvoiceEditBase? = null,
+        reconcileAmbiguous: Boolean = false,
     ): Result<Unit> {
         val docPath = "users/$userId/invoices/$invoiceId"
         return try {
@@ -1340,7 +1439,14 @@ class FawateeriRepository internal constructor(
                 throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة الفاتورة على الخادم قبل الحذف؛ حاول مرة أخرى.")
             }
             val currentRaw = currentLookup.document
-                ?: throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها مسبقاً")
+            if (currentRaw == null) {
+                if (reconcileAmbiguous && editBase?.storageFormat == InvoiceStorageFormat.LEGACY_V1) {
+                    requireUserId(uid)
+                    evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                    return Result.success(Unit)
+                }
+                throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها مسبقاً")
+            }
             if (currentRaw.isFromCache || currentRaw.hasPendingWrites) {
                 throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة الفاتورة على الخادم قبل الحذف؛ حاول مرة أخرى.")
             }
@@ -1447,6 +1553,34 @@ class FawateeriRepository internal constructor(
                 }
 
                 is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                    if (reconcileAmbiguous &&
+                        editBase?.storageFormat == InvoiceStorageFormat.V2_SUBCOLLECTION &&
+                        editBase.baseRevision != null
+                    ) {
+                        val expectedTombstoneRev = try {
+                            Math.addExact(editBase.baseRevision, 1)
+                        } catch (e: ArithmeticException) {
+                            throw InvoiceArithmeticOverflowException("Revision overflow", e)
+                        }
+                        if (decoded.userId == uid &&
+                            decoded.invoiceId == invoiceId &&
+                            decoded.revision == expectedTombstoneRev
+                        ) {
+                            val childrenSnap = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
+                            requireUserId(uid)
+                            if (childrenSnap.isFromCache ||
+                                childrenSnap.hasPendingWrites ||
+                                childrenSnap.documents.any { it.isFromCache || it.hasPendingWrites }
+                            ) {
+                                throw InvoiceAuthoritativeReadException("تعذر التحقق من حذف بنود الفاتورة على الخادم؛ حاول مرة أخرى.")
+                            }
+                            if (childrenSnap.documents.isEmpty()) {
+                                evictOtherRevisions(uid, invoiceId, keepRevision = null)
+                                return Result.success(Unit)
+                            }
+                            throw InvoiceAuthoritativeReadException("لا تزال بعض بنود الفاتورة المحذوفة قيد التنظيف على الخادم؛ حاول مرة أخرى.")
+                        }
+                    }
                     throw InvoiceConflictException("تم حذف هذه الفاتورة مسبقاً")
                 }
 
@@ -1546,6 +1680,7 @@ class FawateeriRepository internal constructor(
         recordedAtMs: Long = System.currentTimeMillis(),
         pendingIncomeId: String? = null,
         expectedSubmittedIntent: NormalizedIncomeCreateIntent? = null,
+        skipPeriodReplayIfIncomeAlreadyCommitted: Boolean = false,
     ): Result<IncomeSaveOutcome> {
         var docPath = "users/$userId/incomes"
         return try {
@@ -1590,6 +1725,10 @@ class FawateeriRepository internal constructor(
                     val persistedIntent = buildPersistedIncomeIntent(decodedExisting)
                         ?: throw IncomeDataIntegrityException(incomeId, "incomplete_persisted_income")
                     if (persistedIntent == originalIntent && persistedIntent == currentIntent) {
+                        if (skipPeriodReplayIfIncomeAlreadyCommitted) {
+                            requireUserId(uid)
+                            return Result.success(IncomeSaveOutcome.FullSuccess(incomeId))
+                        }
                         // Income already committed on server; only reconcile selectedPeriod preference
                         // without writing a duplicate income record (A04).
                         val prefRes = updateSelectedPeriod(uid, originalIntent.periodType)
@@ -1782,6 +1921,7 @@ class FawateeriRepository internal constructor(
         userId: String,
         incomeId: String,
         expectedTarget: IncomeDeleteTarget? = null,
+        reconcileAmbiguous: Boolean = false,
     ): Result<Unit> {
         val docPath = "users/$userId/incomes/$incomeId"
         return try {
@@ -1792,7 +1932,18 @@ class FawateeriRepository internal constructor(
             if (expectedTarget != null) {
                 require(expectedTarget.incomeId == incomeId) { "expectedTarget incomeId mismatch" }
             }
-            requireIncomeDataSource().deleteIncomeCas(uid, incomeId) { currentRaw ->
+            val dataSource = requireIncomeDataSource()
+            if (reconcileAmbiguous) {
+                val lookup = dataSource.getIncomeResult(uid, incomeId, fromServer = true)
+                requireUserId(uid)
+                if (lookup.isFromCache || lookup.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException("تعذر التحقق من حذف سجل الدخل على الخادم؛ حاول مرة أخرى.")
+                }
+                if (lookup.document == null) {
+                    return Result.success(Unit)
+                }
+            }
+            dataSource.deleteIncomeCas(uid, incomeId) { currentRaw ->
                 val raw = currentRaw
                     ?: throw InvoiceConflictException("سجل الدخل غير موجود أو تم حذفه مسبقاً")
                 if (raw.isFromCache || raw.hasPendingWrites) {

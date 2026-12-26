@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import androidx.room.withTransaction
 import com.example.data.CyclePeriod
 import com.example.data.FawateeriRepository
 import com.example.data.IncomeDataIntegrityException
@@ -32,11 +33,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 enum class AccountSyncBadgeState {
     LOCAL_ONLY_GUEST,
@@ -70,10 +72,12 @@ data class OutboxDispatchSummary(
  *
  * Hard safety boundaries:
  * - NEVER touches Guest workspaces or passes a guest workspace ID to Firestore.
- * - Reconciles any crash-interrupted `IN_FLIGHT` outbox ops to `AMBIGUOUS` before retry.
- * - Hydrates Room ONLY from `StreamCoverageState.CONFIRMED` server snapshots, never overwriting
- *   records with pending local outbox operations or deleting on cache/partial snapshots.
- * - Serializes per-record outbox execution and `selectedPeriod` preference updates.
+ * - Executes confirmed snapshot hydration inside a single Room transaction with re-checked
+ *   ownership, active session, ack fence, pending outbox, tombstone, and revision guards.
+ * - Claims outbox operations atomically in Room before every remote call, sorts strictly by
+ *   persisted monotonic sequence, reconciles ambiguous retries authoritatively, and commits
+ *   ack state transitions in one Room transaction while keeping disk receipt cleanup outside
+ *   the DB transaction.
  */
 class LedgerSyncCoordinator(
     private val localRepository: LocalLedgerRepository,
@@ -84,6 +88,7 @@ class LedgerSyncCoordinator(
     private val dao: LocalLedgerDao = localRepository.dao
     private val dispatchMutex = Mutex()
     private val lifecycleMutex = Mutex()
+    private val workspaceAckFence = ConcurrentHashMap<String, AtomicLong>()
 
     private val _syncStatus = MutableStateFlow(AccountSyncStatus())
     val syncStatus: StateFlow<AccountSyncStatus> = _syncStatus.asStateFlow()
@@ -95,6 +100,15 @@ class LedgerSyncCoordinator(
     private var hydrationJob: Job? = null
     private var outboxWatcherJob: Job? = null
 
+    internal var onBeforeHydrationCommit: (suspend () -> Unit)? = null
+    internal var onBeforeOutboxClaim: (suspend (LocalOutboxOperationEntity) -> Unit)? = null
+
+    internal fun currentHydrationFence(workspaceId: String): Long =
+        workspaceAckFence.computeIfAbsent(workspaceId) { AtomicLong(0L) }.get()
+
+    private fun bumpHydrationFence(workspaceId: String): Long =
+        workspaceAckFence.computeIfAbsent(workspaceId) { AtomicLong(0L) }.incrementAndGet()
+
     fun isAuthorizedFor(accountUid: String): Boolean =
         accountUid.isNotBlank() && remoteRepository.isCurrentUser(accountUid)
 
@@ -104,7 +118,11 @@ class LedgerSyncCoordinator(
         }
         val ws = dao.getWorkspace(workspaceId)
             ?: throw IllegalStateException("Account workspace not found: $workspaceId")
-        require(ws.workspaceType == LocalWorkspaceType.ACCOUNT && ws.accountUid == accountUid) {
+        require(
+            ws.workspaceType == LocalWorkspaceType.ACCOUNT &&
+                ws.accountUid == accountUid &&
+                workspaceId == LocalLedgerRepository.accountWorkspaceId(accountUid)
+        ) {
             "Workspace owner mismatch for cloud sync"
         }
         require(remoteRepository.isCurrentUser(accountUid)) {
@@ -114,8 +132,10 @@ class LedgerSyncCoordinator(
 
     internal suspend fun reconcileInterruptedOperationsOnStartup(workspaceId: String) {
         val now = clockMs()
-        dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.IN_FLIGHT, LocalOutboxState.AMBIGUOUS, now)
-        dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.PAUSED_AUTH, LocalOutboxState.PENDING, now)
+        localRepository.database.withTransaction {
+            dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.IN_FLIGHT, LocalOutboxState.AMBIGUOUS, now)
+            dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.PAUSED_AUTH, LocalOutboxState.PENDING, now)
+        }
     }
 
     /**
@@ -179,15 +199,18 @@ class LedgerSyncCoordinator(
                     profObs.coverageState == StreamCoverageState.CONFIRMED
 
                 if (allConfirmed) {
+                    val snapshotFence = currentHydrationFence(workspaceId)
                     hydrateConfirmedServerSnapshot(
                         workspaceId = workspaceId,
                         accountUid = accountUid,
                         serverInvoices = invObs.invoices,
                         serverIncomes = incObs.incomes,
                         serverProfilePeriod = profObs.profile?.selectedPeriod?.let { CyclePeriod.fromWireStrict(it) },
+                        snapshotFence = snapshotFence,
                     )
-                    // Trigger outbox dispatch once hydrated so queued edits reconcile cleanly.
-                    dispatchOutboxOnce(workspaceId, accountUid)
+                    if (isSessionActive(workspaceId, accountUid)) {
+                        dispatchOutboxOnce(workspaceId, accountUid)
+                    }
                 } else {
                     val currentWs = dao.getWorkspace(workspaceId)
                     if (currentWs != null && currentWs.cloudCoverageState == LocalCloudCoverageState.HYDRATED_CONFIRMED) {
@@ -241,9 +264,11 @@ class LedgerSyncCoordinator(
         activeAccountUid = null
         if (targetWs != null && !LocalLedgerRepository.isGuestWorkspaceId(targetWs)) {
             val now = clockMs()
-            dao.transitionOutboxStateBulk(targetWs, LocalOutboxState.IN_FLIGHT, LocalOutboxState.PAUSED_AUTH, now)
-            dao.transitionOutboxStateBulk(targetWs, LocalOutboxState.PENDING, LocalOutboxState.PAUSED_AUTH, now)
-            dao.transitionOutboxStateBulk(targetWs, LocalOutboxState.AMBIGUOUS, LocalOutboxState.PAUSED_AUTH, now)
+            localRepository.database.withTransaction {
+                dao.transitionOutboxStateBulk(targetWs, LocalOutboxState.IN_FLIGHT, LocalOutboxState.PAUSED_AUTH, now)
+                dao.transitionOutboxStateBulk(targetWs, LocalOutboxState.PENDING, LocalOutboxState.PAUSED_AUTH, now)
+                dao.transitionOutboxStateBulk(targetWs, LocalOutboxState.AMBIGUOUS, LocalOutboxState.PAUSED_AUTH, now)
+            }
         }
         remoteRepository.clearSessionCache()
         _syncStatus.value = AccountSyncStatus(
@@ -276,8 +301,15 @@ class LedgerSyncCoordinator(
             remoteRepository.isCurrentUser(accountUid)
 
     /**
-     * Merges a server-confirmed authoritative snapshot into Room WITHOUT ever overwriting
-     * records that have unconfirmed local outbox operations.
+     * Atomically merges a server-confirmed snapshot into Room inside ONE SQLite transaction.
+     *
+     * Safety invariants:
+     * - Re-verifies workspace ownership, authenticated UID, active session, ack fence, pending
+     *   outbox membership, tombstones, and revision monotonicity INSIDE the Room transaction.
+     * - Never resurrects a tombstoned/deleted invoice or downgrades a newer confirmed revision.
+     * - If [snapshotFence] predates a local sync ack (`effectiveFence < currentHydrationFence`),
+     *   never tombstones/deletes freshly synced records or overwrites `selectedPeriod`.
+     * - Performs unreferenced receipt disk cleanup strictly AFTER the DB transaction commits.
      */
     internal suspend fun hydrateConfirmedServerSnapshot(
         workspaceId: String,
@@ -285,305 +317,606 @@ class LedgerSyncCoordinator(
         serverInvoices: List<com.example.data.Invoice>,
         serverIncomes: List<com.example.data.IncomeRecord>,
         serverProfilePeriod: CyclePeriod?,
-    ) = dispatchMutex.withLock {
+        snapshotFence: Long? = null,
+    ) {
         requireAccountWorkspace(workspaceId, accountUid)
-        val now = clockMs()
-        val unconfirmed = dao.getUnconfirmedOutbox(workspaceId)
-        val pendingInvoiceIds = unconfirmed
-            .filter { it.targetType == LocalOutboxTargetType.INVOICE }
-            .map { it.targetRecordId }
-            .toSet()
-        val pendingIncomeIds = unconfirmed
-            .filter { it.targetType == LocalOutboxTargetType.INCOME }
-            .map { it.targetRecordId }
-            .toSet()
-        val hasPendingPeriodOp = unconfirmed.any {
-            it.targetType == LocalOutboxTargetType.PROFILE_PERIOD ||
-                (it.targetType == LocalOutboxTargetType.INCOME && it.operationType == LocalOutboxOpType.CREATE)
-        }
+        val effectiveFence = snapshotFence ?: currentHydrationFence(workspaceId)
 
-        // 1. Hydrate server invoices while preserving pending local intents.
-        val serverInvoiceIds = HashSet<String>(serverInvoices.size)
-        for (serverInv in serverInvoices) {
-            serverInvoiceIds.add(serverInv.id)
-            if (serverInv.id in pendingInvoiceIds) {
-                continue
+        // Allow deterministic pause/interleaving OUTSIDE any Room transaction or dispatch lock.
+        onBeforeHydrationCommit?.invoke()
+
+        val receiptRefsToCleanup = linkedSetOf<String>()
+
+        dispatchMutex.withLock {
+            requireAccountWorkspace(workspaceId, accountUid)
+            if (activeWorkspaceId != null && (activeWorkspaceId != workspaceId || activeAccountUid != accountUid)) {
+                return@withLock
             }
-            val existingLocal = dao.getInvoiceEntity(workspaceId, serverInv.id)
-            val nextGen = (existingLocal?.localGeneration ?: 0L) + 1L
-            val (invEntity, lineEntities) = LocalLedgerMappers.fromDomainInvoice(
-                workspaceId = workspaceId,
-                invoice = serverInv,
-                localGeneration = nextGen,
-                syncStatus = LocalSyncStatus.SYNCED,
-                nowMs = now,
-                deletedLocally = false,
-                remoteDeletedTombstone = false,
-                conflictMessage = null,
-            )
-            dao.upsertInvoiceAtomically(invEntity, lineEntities)
-        }
 
-        // Mark previously-synced invoices missing from server snapshot as tombstoned (never touch pending creates).
-        val allLocalInvoices = dao.getAllInvoicesWithItems(workspaceId)
-        for (localItem in allLocalInvoices) {
-            val inv = localItem.invoice
-            if (inv.invoiceId !in serverInvoiceIds &&
-                inv.invoiceId !in pendingInvoiceIds &&
-                inv.syncStatus == LocalSyncStatus.SYNCED &&
-                !inv.remoteDeletedTombstone
-            ) {
-                dao.upsertInvoice(
-                    inv.copy(
-                        remoteDeletedTombstone = true,
-                        updatedAtMs = now,
+            localRepository.database.withTransaction {
+                val ws = dao.getWorkspace(workspaceId) ?: return@withTransaction
+                if (ws.workspaceType != LocalWorkspaceType.ACCOUNT ||
+                    ws.accountUid != accountUid ||
+                    !remoteRepository.isCurrentUser(accountUid)
+                ) {
+                    throw IllegalStateException("Workspace authority revoked before hydration commit")
+                }
+
+                val now = clockMs()
+                val isStalePostAckSnapshot = effectiveFence < currentHydrationFence(workspaceId)
+                val unconfirmed = dao.getUnconfirmedOutbox(workspaceId)
+                val pendingInvoiceIds = unconfirmed
+                    .filter { it.targetType == LocalOutboxTargetType.INVOICE }
+                    .map { it.targetRecordId }
+                    .toSet()
+                val pendingIncomeIds = unconfirmed
+                    .filter { it.targetType == LocalOutboxTargetType.INCOME }
+                    .map { it.targetRecordId }
+                    .toSet()
+                val hasPendingPeriodOp = unconfirmed.any {
+                    it.targetType == LocalOutboxTargetType.PROFILE_PERIOD ||
+                        (it.targetType == LocalOutboxTargetType.INCOME && it.operationType == LocalOutboxOpType.CREATE)
+                }
+
+                // 1. Hydrate server invoices while preserving pending intents, tombstones, and revision monotonicity.
+                val serverInvoiceIds = HashSet<String>(serverInvoices.size)
+                for (serverInv in serverInvoices) {
+                    serverInvoiceIds.add(serverInv.id)
+                    if (serverInv.id in pendingInvoiceIds) {
+                        continue
+                    }
+                    val existingLocal = dao.getInvoiceEntity(workspaceId, serverInv.id)
+                    if (existingLocal != null) {
+                        if (existingLocal.deletedLocally || existingLocal.remoteDeletedTombstone) {
+                            continue
+                        }
+                        if (existingLocal.syncStatus == LocalSyncStatus.PENDING_SYNC ||
+                            existingLocal.syncStatus == LocalSyncStatus.AMBIGUOUS ||
+                            existingLocal.syncStatus == LocalSyncStatus.CONFLICT
+                        ) {
+                            continue
+                        }
+                        val localRev = existingLocal.remoteRevision
+                        val remoteRev = serverInv.revision
+                        if (localRev != null && remoteRev != null && remoteRev < localRev) {
+                            continue
+                        }
+                    }
+                    val nextGen = (existingLocal?.localGeneration ?: 0L) + 1L
+                    val (invEntity, lineEntities) = LocalLedgerMappers.fromDomainInvoice(
+                        workspaceId = workspaceId,
+                        invoice = serverInv,
+                        localGeneration = nextGen,
+                        syncStatus = LocalSyncStatus.SYNCED,
+                        nowMs = now,
+                        deletedLocally = false,
+                        remoteDeletedTombstone = false,
+                        conflictMessage = null,
                     )
-                )
-                localRepository.receiptCustody.deleteIfUnreferenced(
+                    dao.upsertInvoiceAtomically(invEntity, lineEntities)
+                }
+
+                // Tombstone previously-synced invoices missing from server snapshot ONLY when snapshot is not stale.
+                if (!isStalePostAckSnapshot) {
+                    val allLocalInvoices = dao.getAllInvoicesWithItems(workspaceId)
+                    for (localItem in allLocalInvoices) {
+                        val inv = localItem.invoice
+                        if (inv.invoiceId !in serverInvoiceIds &&
+                            inv.invoiceId !in pendingInvoiceIds &&
+                            inv.syncStatus == LocalSyncStatus.SYNCED &&
+                            !inv.remoteDeletedTombstone
+                        ) {
+                            dao.upsertInvoice(
+                                inv.copy(
+                                    remoteDeletedTombstone = true,
+                                    updatedAtMs = now,
+                                )
+                            )
+                            inv.receiptRef?.let { receiptRefsToCleanup.add(it) }
+                        }
+                    }
+                }
+
+                // 2. Hydrate server incomes while preserving pending local intents.
+                val serverIncomeIds = HashSet<String>(serverIncomes.size)
+                for (serverInc in serverIncomes) {
+                    serverIncomeIds.add(serverInc.id)
+                    if (serverInc.id in pendingIncomeIds) {
+                        continue
+                    }
+                    val existingLocal = dao.getIncomeEntity(workspaceId, serverInc.id)
+                    if (existingLocal != null && (
+                            existingLocal.deletedLocally ||
+                                existingLocal.syncStatus == LocalSyncStatus.PENDING_SYNC ||
+                                existingLocal.syncStatus == LocalSyncStatus.AMBIGUOUS ||
+                                existingLocal.syncStatus == LocalSyncStatus.CONFLICT
+                            )
+                    ) {
+                        continue
+                    }
+                    val nextGen = (existingLocal?.localGeneration ?: 0L) + 1L
+                    val incEntity = LocalLedgerMappers.fromDomainIncome(
+                        workspaceId = workspaceId,
+                        income = serverInc,
+                        localGeneration = nextGen,
+                        syncStatus = LocalSyncStatus.SYNCED,
+                        nowMs = now,
+                        deletedLocally = false,
+                        conflictMessage = null,
+                    )
+                    dao.upsertIncome(incEntity)
+                }
+
+                if (!isStalePostAckSnapshot) {
+                    val allLocalIncomes = dao.getAllIncomes(workspaceId)
+                    for (localInc in allLocalIncomes) {
+                        if (localInc.incomeId !in serverIncomeIds &&
+                            localInc.incomeId !in pendingIncomeIds &&
+                            localInc.syncStatus == LocalSyncStatus.SYNCED
+                        ) {
+                            dao.deleteIncomeHard(workspaceId, localInc.incomeId)
+                        }
+                    }
+                }
+
+                // 3. Hydrate server selectedPeriod ONLY if no pending period mutation exists and snapshot is not stale.
+                if (serverProfilePeriod != null && !hasPendingPeriodOp && !isStalePostAckSnapshot) {
+                    val currentWs = dao.getWorkspace(workspaceId)
+                    if (currentWs != null && currentWs.selectedPeriod != serverProfilePeriod.wireValue) {
+                        dao.updateWorkspacePeriod(workspaceId, serverProfilePeriod.wireValue, now)
+                    }
+                }
+
+                dao.updateWorkspaceCoverage(
                     workspaceId = workspaceId,
-                    ownerScopeId = accountUid,
-                    receiptRef = inv.receiptRef,
+                    coverageState = LocalCloudCoverageState.HYDRATED_CONFIRMED,
+                    lastConfirmedSyncMs = now,
+                    updatedAtMs = now,
                 )
             }
         }
 
-        // 2. Hydrate server incomes while preserving pending local intents.
-        val serverIncomeIds = HashSet<String>(serverIncomes.size)
-        for (serverInc in serverIncomes) {
-            serverIncomeIds.add(serverInc.id)
-            if (serverInc.id in pendingIncomeIds) {
-                continue
-            }
-            val existingLocal = dao.getIncomeEntity(workspaceId, serverInc.id)
-            val nextGen = (existingLocal?.localGeneration ?: 0L) + 1L
-            val incEntity = LocalLedgerMappers.fromDomainIncome(
+        // Perform unreferenced receipt file cleanup strictly OUTSIDE DB transaction & dispatch lock.
+        for (ref in receiptRefsToCleanup) {
+            localRepository.receiptCustody.deleteIfUnreferenced(
                 workspaceId = workspaceId,
-                income = serverInc,
-                localGeneration = nextGen,
-                syncStatus = LocalSyncStatus.SYNCED,
-                nowMs = now,
-                deletedLocally = false,
-                conflictMessage = null,
+                ownerScopeId = accountUid,
+                receiptRef = ref,
             )
-            dao.upsertIncome(incEntity)
         }
-
-        val allLocalIncomes = dao.getAllIncomes(workspaceId)
-        for (localInc in allLocalIncomes) {
-            if (localInc.incomeId !in serverIncomeIds &&
-                localInc.incomeId !in pendingIncomeIds &&
-                localInc.syncStatus == LocalSyncStatus.SYNCED
-            ) {
-                dao.deleteIncomeHard(workspaceId, localInc.incomeId)
-            }
-        }
-
-        // 3. Hydrate server selectedPeriod ONLY if no pending period mutation is queued.
-        if (serverProfilePeriod != null && !hasPendingPeriodOp) {
-            val ws = dao.getWorkspace(workspaceId)
-            if (ws != null && ws.selectedPeriod != serverProfilePeriod.wireValue) {
-                dao.updateWorkspacePeriod(workspaceId, serverProfilePeriod.wireValue, now)
-            }
-        }
-
-        dao.updateWorkspaceCoverage(
-            workspaceId = workspaceId,
-            coverageState = LocalCloudCoverageState.HYDRATED_CONFIRMED,
-            lastConfirmedSyncMs = now,
-            updatedAtMs = now,
-        )
         refreshStatusFromRoom(workspaceId = workspaceId)
     }
 
     /**
-     * Dispatches all runnable outbox operations for [workspaceId] sequentially per target record.
-     * Re-verifies [accountUid] ownership before every single remote call.
+     * Dispatches all runnable outbox operations for [workspaceId] sequentially in persisted
+     * monotonic sequence order. Atomically claims each op in Room before every remote call and
+     * re-verifies [accountUid] ownership before/after each remote call.
      */
     suspend fun dispatchOutboxOnce(
         workspaceId: String,
         accountUid: String,
-    ): OutboxDispatchSummary = dispatchMutex.withLock {
-        if (LocalLedgerRepository.isGuestWorkspaceId(workspaceId)) {
-            return@withLock OutboxDispatchSummary(0, 0, 0, 0)
-        }
-        if (!isAuthorizedFor(accountUid)) {
-            val now = clockMs()
-            dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.PENDING, LocalOutboxState.PAUSED_AUTH, now)
-            dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.AMBIGUOUS, LocalOutboxState.PAUSED_AUTH, now)
-            refreshStatusFromRoom(workspaceId, AccountSyncBadgeState.PAUSED_SIGNED_OUT, null)
-            return@withLock OutboxDispatchSummary(0, 0, 0, 1)
-        }
+    ): OutboxDispatchSummary {
+        val postDispatchCleanupRefs = linkedSetOf<String>()
+        val postDispatchCustodyMarks = mutableListOf<Triple<String, String, String>>()
 
-        val ws = dao.getWorkspace(workspaceId)
-        if (ws != null && ws.workspaceType == LocalWorkspaceType.ACCOUNT && ws.accountUid != accountUid) {
-            throw IllegalArgumentException(
-                "Cross-account outbox dispatch refused: workspace $workspaceId belongs to another account"
-            )
-        }
-        if (ws == null || ws.workspaceType != LocalWorkspaceType.ACCOUNT) {
-            return@withLock OutboxDispatchSummary(0, 0, 0, 1)
-        }
-
-        // Crash-recovery guard: promote any stranded IN_FLIGHT op to AMBIGUOUS before executing.
-        dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.IN_FLIGHT, LocalOutboxState.AMBIGUOUS, clockMs())
-        dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.PAUSED_AUTH, LocalOutboxState.PENDING, clockMs())
-
-        val queue = dao.getUnconfirmedOutbox(workspaceId)
-        if (queue.isEmpty()) {
-            refreshStatusFromRoom(workspaceId)
-            return@withLock OutboxDispatchSummary(0, 0, 0, 0)
-        }
-
-        var confirmed = 0
-        var conflicts = 0
-        var deferred = 0
-        var paused = 0
-        val blockedRecordKeys = mutableSetOf<String>()
-
-        val lastRunnablePeriodIndex = queue.indexOfLast {
-            it.targetType == LocalOutboxTargetType.PROFILE_PERIOD &&
-                (it.state == LocalOutboxState.PENDING || it.state == LocalOutboxState.AMBIGUOUS)
-        }
-
-        for ((index, op) in queue.withIndex()) {
-            val recordKey = "${op.targetType}:${op.targetRecordId}"
-            if (recordKey in blockedRecordKeys) {
-                continue
+        val summary = dispatchMutex.withLock {
+            if (LocalLedgerRepository.isGuestWorkspaceId(workspaceId)) {
+                return@withLock OutboxDispatchSummary(0, 0, 0, 0)
             }
-            if (op.accountUid != accountUid || !isAuthorizedFor(accountUid)) {
-                dao.updateOutboxOperationStatus(
-                    operationId = op.operationId,
-                    newState = LocalOutboxState.PAUSED_AUTH,
-                    attemptCount = op.attemptCount,
-                    lastAttemptMs = op.lastAttemptMs,
-                    lastErrorMessage = "توقفت المزامنة لتغيّر الحساب",
-                    conflictExistingId = op.conflictExistingId,
-                    updatedAtMs = clockMs(),
+            if (!isAuthorizedFor(accountUid)) {
+                val now = clockMs()
+                localRepository.database.withTransaction {
+                    dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.PENDING, LocalOutboxState.PAUSED_AUTH, now)
+                    dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.AMBIGUOUS, LocalOutboxState.PAUSED_AUTH, now)
+                }
+                refreshStatusFromRoom(workspaceId, AccountSyncBadgeState.PAUSED_SIGNED_OUT, null)
+                return@withLock OutboxDispatchSummary(0, 0, 0, 1)
+            }
+
+            val ws = dao.getWorkspace(workspaceId)
+            if (ws != null && ws.workspaceType == LocalWorkspaceType.ACCOUNT && ws.accountUid != accountUid) {
+                throw IllegalArgumentException(
+                    "Cross-account outbox dispatch refused: workspace $workspaceId belongs to another account"
                 )
-                paused++
-                blockedRecordKeys.add(recordKey)
-                continue
             }
-            if (op.state == LocalOutboxState.CONFLICT) {
-                conflicts++
-                blockedRecordKeys.add(recordKey)
-                continue
-            }
-            if (op.state != LocalOutboxState.PENDING && op.state != LocalOutboxState.AMBIGUOUS) {
-                continue
+            if (ws == null || ws.workspaceType != LocalWorkspaceType.ACCOUNT) {
+                return@withLock OutboxDispatchSummary(0, 0, 0, 1)
             }
 
-            // For PROFILE_PERIOD, skip stale earlier queued ops strictly before the latest runnable op.
-            if (op.targetType == LocalOutboxTargetType.PROFILE_PERIOD && index < lastRunnablePeriodIndex) {
-                dao.updateOutboxOperationStatus(
-                    operationId = op.operationId,
-                    newState = LocalOutboxState.CONFIRMED,
-                    attemptCount = op.attemptCount,
-                    lastAttemptMs = clockMs(),
-                    lastErrorMessage = null,
-                    conflictExistingId = null,
-                    updatedAtMs = clockMs(),
-                )
-                confirmed++
-                continue
+            // Crash-recovery guard: promote any stranded IN_FLIGHT op to AMBIGUOUS before executing.
+            val startupNow = clockMs()
+            localRepository.database.withTransaction {
+                dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.IN_FLIGHT, LocalOutboxState.AMBIGUOUS, startupNow)
+                dao.transitionOutboxStateBulk(workspaceId, LocalOutboxState.PAUSED_AUTH, LocalOutboxState.PENDING, startupNow)
             }
 
-            val attemptNow = clockMs()
-            val nextAttempt = op.attemptCount + 1
-            dao.updateOutboxOperationStatus(
-                operationId = op.operationId,
-                newState = LocalOutboxState.IN_FLIGHT,
-                attemptCount = nextAttempt,
-                lastAttemptMs = attemptNow,
-                lastErrorMessage = null,
-                conflictExistingId = op.conflictExistingId,
-                updatedAtMs = attemptNow,
-            )
+            val queue = LocalOperationCodec.sortOutboxChronologically(dao.getUnconfirmedOutbox(workspaceId))
+            if (queue.isEmpty()) {
+                refreshStatusFromRoom(workspaceId)
+                return@withLock OutboxDispatchSummary(0, 0, 0, 0)
+            }
 
-            when (val outcome = executeSingleOutboxOp(op, accountUid)) {
-                is OpOutcome.Confirmed -> {
-                    dao.updateOutboxOperationStatus(
-                        operationId = op.operationId,
-                        newState = LocalOutboxState.CONFIRMED,
-                        attemptCount = nextAttempt,
-                        lastAttemptMs = attemptNow,
-                        lastErrorMessage = null,
-                        conflictExistingId = null,
-                        updatedAtMs = clockMs(),
+            var confirmed = 0
+            var conflicts = 0
+            var deferred = 0
+            var paused = 0
+            val blockedRecordKeys = mutableSetOf<String>()
+
+            val lastRunnablePeriodIndex = queue.indexOfLast {
+                it.targetType == LocalOutboxTargetType.PROFILE_PERIOD &&
+                    (it.state == LocalOutboxState.PENDING || it.state == LocalOutboxState.AMBIGUOUS)
+            }
+            val lastRunnableAnyPeriodSetterIndex = queue.indexOfLast {
+                (it.state == LocalOutboxState.PENDING || it.state == LocalOutboxState.AMBIGUOUS) && (
+                    it.targetType == LocalOutboxTargetType.PROFILE_PERIOD ||
+                        (it.targetType == LocalOutboxTargetType.INCOME && it.operationType == LocalOutboxOpType.CREATE)
                     )
-                    confirmed++
+            }
+
+            for ((index, op) in queue.withIndex()) {
+                val recordKey = "${op.targetType}:${op.targetRecordId}"
+                if (recordKey in blockedRecordKeys) {
+                    continue
                 }
-                is OpOutcome.Conflict -> {
-                    dao.updateOutboxOperationStatus(
-                        operationId = op.operationId,
-                        newState = LocalOutboxState.CONFLICT,
-                        attemptCount = nextAttempt,
-                        lastAttemptMs = attemptNow,
-                        lastErrorMessage = outcome.message,
-                        conflictExistingId = outcome.existingId,
-                        updatedAtMs = clockMs(),
-                    )
-                    markLocalRecordConflict(op, outcome.message)
-                    conflicts++
-                    blockedRecordKeys.add(recordKey)
-                }
-                is OpOutcome.RetryableFailure -> {
-                    dao.updateOutboxOperationStatus(
-                        operationId = op.operationId,
-                        newState = LocalOutboxState.AMBIGUOUS,
-                        attemptCount = nextAttempt,
-                        lastAttemptMs = attemptNow,
-                        lastErrorMessage = outcome.message,
-                        conflictExistingId = op.conflictExistingId,
-                        updatedAtMs = clockMs(),
-                    )
-                    markLocalRecordAmbiguous(op, outcome.message)
-                    deferred++
-                    blockedRecordKeys.add(recordKey)
-                }
-                is OpOutcome.AuthPaused -> {
+                if (op.accountUid != accountUid || !isAuthorizedFor(accountUid)) {
                     dao.updateOutboxOperationStatus(
                         operationId = op.operationId,
                         newState = LocalOutboxState.PAUSED_AUTH,
-                        attemptCount = nextAttempt,
-                        lastAttemptMs = attemptNow,
-                        lastErrorMessage = outcome.message,
+                        attemptCount = op.attemptCount,
+                        lastAttemptMs = op.lastAttemptMs,
+                        lastErrorMessage = "توقفت المزامنة لتغيّر الحساب",
                         conflictExistingId = op.conflictExistingId,
                         updatedAtMs = clockMs(),
                     )
                     paused++
                     blockedRecordKeys.add(recordKey)
+                    continue
+                }
+                if (op.state == LocalOutboxState.CONFLICT) {
+                    conflicts++
+                    blockedRecordKeys.add(recordKey)
+                    continue
+                }
+                if (op.state != LocalOutboxState.PENDING && op.state != LocalOutboxState.AMBIGUOUS) {
+                    continue
+                }
+
+                // Coalesce ONLY strictly earlier UNATTEMPTED PENDING period ops; never drop AMBIGUOUS/attempted ops.
+                if (op.targetType == LocalOutboxTargetType.PROFILE_PERIOD &&
+                    index < lastRunnablePeriodIndex &&
+                    op.state == LocalOutboxState.PENDING &&
+                    op.attemptCount == 0
+                ) {
+                    val now = clockMs()
+                    dao.updateOutboxOperationStatus(
+                        operationId = op.operationId,
+                        newState = LocalOutboxState.CONFIRMED,
+                        attemptCount = op.attemptCount,
+                        lastAttemptMs = now,
+                        lastErrorMessage = null,
+                        conflictExistingId = null,
+                        updatedAtMs = now,
+                    )
+                    confirmed++
+                    continue
+                }
+
+                onBeforeOutboxClaim?.invoke(op)
+
+                val attemptNow = clockMs()
+                val nextAttempt = op.attemptCount + 1
+                val claimedRows = dao.claimOutboxOperation(
+                    operationId = op.operationId,
+                    workspaceId = workspaceId,
+                    accountUid = accountUid,
+                    nextAttempt = nextAttempt,
+                    attemptNowMs = attemptNow,
+                )
+                if (claimedRows == 0) {
+                    // Canceled or superseded atomically before claim -> skip with ZERO remote writes.
+                    continue
+                }
+
+                val isAmbiguousRetry = op.attemptCount > 0 || op.state == LocalOutboxState.AMBIGUOUS
+                val hasLaterPeriodSetter = index < lastRunnableAnyPeriodSetterIndex
+
+                when (
+                    val outcome = executeSingleOutboxOp(
+                        op = op,
+                        accountUid = accountUid,
+                        isAmbiguousRetry = isAmbiguousRetry,
+                        hasLaterPeriodSetter = hasLaterPeriodSetter,
+                    )
+                ) {
+                    is OpOutcome.Confirmed -> {
+                        commitConfirmedOutcomeInTx(
+                            op = op,
+                            accountUid = accountUid,
+                            nextAttempt = nextAttempt,
+                            attemptNow = attemptNow,
+                            outcome = outcome,
+                            cleanupRefsOut = postDispatchCleanupRefs,
+                            custodyMarksOut = postDispatchCustodyMarks,
+                        )
+                        confirmed++
+                    }
+                    is OpOutcome.Conflict -> {
+                        localRepository.database.withTransaction {
+                            dao.updateOutboxOperationStatus(
+                                operationId = op.operationId,
+                                newState = LocalOutboxState.CONFLICT,
+                                attemptCount = nextAttempt,
+                                lastAttemptMs = attemptNow,
+                                lastErrorMessage = outcome.message,
+                                conflictExistingId = outcome.existingId,
+                                updatedAtMs = clockMs(),
+                            )
+                            markLocalRecordConflict(op, outcome.message)
+                        }
+                        conflicts++
+                        blockedRecordKeys.add(recordKey)
+                    }
+                    is OpOutcome.RetryableFailure -> {
+                        localRepository.database.withTransaction {
+                            dao.updateOutboxOperationStatus(
+                                operationId = op.operationId,
+                                newState = LocalOutboxState.AMBIGUOUS,
+                                attemptCount = nextAttempt,
+                                lastAttemptMs = attemptNow,
+                                lastErrorMessage = outcome.message,
+                                conflictExistingId = op.conflictExistingId,
+                                updatedAtMs = clockMs(),
+                            )
+                            markLocalRecordAmbiguous(op, outcome.message)
+                        }
+                        deferred++
+                        blockedRecordKeys.add(recordKey)
+                    }
+                    is OpOutcome.AuthPaused -> {
+                        dao.updateOutboxOperationStatus(
+                            operationId = op.operationId,
+                            newState = LocalOutboxState.PAUSED_AUTH,
+                            attemptCount = nextAttempt,
+                            lastAttemptMs = attemptNow,
+                            lastErrorMessage = outcome.message,
+                            conflictExistingId = op.conflictExistingId,
+                            updatedAtMs = clockMs(),
+                        )
+                        paused++
+                        blockedRecordKeys.add(recordKey)
+                    }
                 }
             }
+
+            OutboxDispatchSummary(
+                confirmedCount = confirmed,
+                conflictCount = conflicts,
+                failedOrDeferredCount = deferred,
+                pausedAuthCount = paused,
+            )
         }
 
+        // Post-commit receipt custody updates and unreferenced file cleanup outside DB transaction & dispatch lock.
+        for ((ref, custodyState, recordId) in postDispatchCustodyMarks) {
+            localRepository.receiptCustody.markCustody(
+                workspaceId = workspaceId,
+                receiptRef = ref,
+                custodyState = custodyState,
+                ownerRecordId = recordId,
+            )
+        }
+        for (ref in postDispatchCleanupRefs) {
+            localRepository.receiptCustody.deleteIfUnreferenced(
+                workspaceId = workspaceId,
+                ownerScopeId = accountUid,
+                receiptRef = ref,
+            )
+        }
         refreshStatusFromRoom(workspaceId)
-        OutboxDispatchSummary(
-            confirmedCount = confirmed,
-            conflictCount = conflicts,
-            failedOrDeferredCount = deferred,
-            pausedAuthCount = paused,
-        )
+        return summary
     }
 
     private sealed interface OpOutcome {
-        data object Confirmed : OpOutcome
+        data class Confirmed(
+            val confirmedInvoiceRevision: Int? = null,
+            val invoicePayload: LocalOperationCodec.InvoiceOperationPayload? = null,
+            val isInvoiceDeleted: Boolean = false,
+            val isIncomeDeleted: Boolean = false,
+            val followUpPeriodToEnqueue: CyclePeriod? = null,
+        ) : OpOutcome
+
         data class Conflict(val message: String, val existingId: String?) : OpOutcome
         data class RetryableFailure(val message: String) : OpOutcome
         data class AuthPaused(val message: String) : OpOutcome
     }
 
+    private suspend fun commitConfirmedOutcomeInTx(
+        op: LocalOutboxOperationEntity,
+        accountUid: String,
+        nextAttempt: Int,
+        attemptNow: Long,
+        outcome: OpOutcome.Confirmed,
+        cleanupRefsOut: MutableSet<String>,
+        custodyMarksOut: MutableList<Triple<String, String, String>>,
+    ) {
+        val now = clockMs()
+        localRepository.database.withTransaction {
+            dao.updateOutboxOperationStatus(
+                operationId = op.operationId,
+                newState = LocalOutboxState.CONFIRMED,
+                attemptCount = nextAttempt,
+                lastAttemptMs = attemptNow,
+                lastErrorMessage = null,
+                conflictExistingId = null,
+                updatedAtMs = now,
+            )
+            bumpHydrationFence(op.workspaceId)
+
+            val remainingForRecord = LocalOperationCodec.sortOutboxChronologically(
+                dao.getUnconfirmedOutboxForRecord(op.workspaceId, op.targetType, op.targetRecordId)
+            )
+
+            when (op.targetType) {
+                LocalOutboxTargetType.INVOICE -> {
+                    val current = dao.getInvoiceEntity(op.workspaceId, op.targetRecordId)
+                    val payload = outcome.invoicePayload
+                    if (outcome.isInvoiceDeleted) {
+                        if (current != null) {
+                            dao.upsertInvoice(
+                                current.copy(
+                                    deletedLocally = true,
+                                    remoteDeletedTombstone = true,
+                                    remoteRevision = outcome.confirmedInvoiceRevision ?: current.remoteRevision,
+                                    syncStatus = LocalSyncStatus.SYNCED,
+                                    conflictMessage = null,
+                                )
+                            )
+                            current.receiptRef?.let { cleanupRefsOut.add(it) }
+                        }
+                        payload?.receiptRef?.let { cleanupRefsOut.add(it) }
+                        payload?.previousCommittedReceiptRef?.let { cleanupRefsOut.add(it) }
+                    } else if (current != null) {
+                        val hasNewerLocalState = remainingForRecord.isNotEmpty() ||
+                            (payload?.targetLocalGeneration != null && current.localGeneration > payload.targetLocalGeneration)
+                        val nextSyncStatus = if (hasNewerLocalState) {
+                            LocalSyncStatus.PENDING_SYNC
+                        } else {
+                            LocalSyncStatus.SYNCED
+                        }
+                        val nextRev = outcome.confirmedInvoiceRevision ?: current.remoteRevision ?: 1
+                        dao.upsertInvoice(
+                            current.copy(
+                                storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION.name,
+                                schemaVersion = InvoiceV2Codec.SCHEMA_VERSION_V2,
+                                remoteRevision = nextRev,
+                                legacyFingerprint = null,
+                                syncStatus = nextSyncStatus,
+                                conflictMessage = null,
+                            )
+                        )
+
+                        val committedRef = payload?.receiptRef
+                        if (committedRef != null) {
+                            // Propagate newly committed receipt reference onto the next pending mutating
+                            // outbox operation for this invoice so it cannot be deleted before that edit resolves.
+                            val nextMutatingOp = remainingForRecord.firstOrNull {
+                                it.operationType == LocalOutboxOpType.UPDATE ||
+                                    it.operationType == LocalOutboxOpType.UPGRADE_V1_TO_V2 ||
+                                    it.operationType == LocalOutboxOpType.DELETE
+                            }
+                            if (nextMutatingOp != null) {
+                                val nextDecoded = runCatching {
+                                    LocalOperationCodec.decodeInvoicePayload(nextMutatingOp.payloadJson)
+                                }.getOrNull()
+                                if (nextDecoded != null &&
+                                    nextDecoded.receiptRef != committedRef &&
+                                    nextDecoded.previousCommittedReceiptRef == null
+                                ) {
+                                    val receiptMeta = dao.getReceipt(op.workspaceId, committedRef)
+                                    val updatedJson = LocalOperationCodec.attachPreviousCommittedReceiptToInvoicePayload(
+                                        payloadJson = nextMutatingOp.payloadJson,
+                                        previousCommittedReceiptRef = committedRef,
+                                        previousCommittedReceiptSha256 = receiptMeta?.sha256,
+                                    )
+                                    dao.updateOutboxPayloadJson(nextMutatingOp.operationId, updatedJson, now)
+                                }
+                            }
+                            custodyMarksOut.add(
+                                Triple(
+                                    committedRef,
+                                    if (hasNewerLocalState) LocalReceiptCustodyState.HELD_BY_OUTBOX else LocalReceiptCustodyState.COMMITTED,
+                                    op.targetRecordId,
+                                )
+                            )
+                        }
+
+                        val prevCommitted = payload?.previousCommittedReceiptRef
+                        if (prevCommitted != null && prevCommitted != committedRef) {
+                            cleanupRefsOut.add(prevCommitted)
+                        }
+                    }
+                }
+
+                LocalOutboxTargetType.INCOME -> {
+                    if (outcome.isIncomeDeleted) {
+                        dao.deleteIncomeHard(op.workspaceId, op.targetRecordId)
+                    } else {
+                        val current = dao.getIncomeEntity(op.workspaceId, op.targetRecordId)
+                        if (current != null) {
+                            val nextSyncStatus = if (remainingForRecord.isNotEmpty()) {
+                                LocalSyncStatus.PENDING_SYNC
+                            } else {
+                                LocalSyncStatus.SYNCED
+                            }
+                            dao.upsertIncome(
+                                current.copy(
+                                    syncStatus = nextSyncStatus,
+                                    conflictMessage = null,
+                                )
+                            )
+                        }
+                        val followUpPeriod = outcome.followUpPeriodToEnqueue
+                        if (followUpPeriod != null) {
+                            val remainingWorkspaceOps = LocalOperationCodec.sortOutboxChronologically(
+                                dao.getUnconfirmedOutbox(op.workspaceId)
+                            )
+                            val thisSeq = LocalOperationCodec.extractOutboxSequence(op) ?: 0L
+                            val hasNewerPeriodIntent = remainingWorkspaceOps.any { other ->
+                                val otherSeq = LocalOperationCodec.extractOutboxSequence(other) ?: 0L
+                                otherSeq > thisSeq && (
+                                    other.targetType == LocalOutboxTargetType.PROFILE_PERIOD ||
+                                        (other.targetType == LocalOutboxTargetType.INCOME && other.operationType == LocalOutboxOpType.CREATE)
+                                    )
+                            }
+                            if (!hasNewerPeriodIntent) {
+                                val followUpSeq = localRepository.nextMonotonicOutboxSequenceInTx(op.workspaceId, now)
+                                dao.upsertOutboxOperation(
+                                    LocalOutboxOperationEntity(
+                                        operationId = localRepository.generateSequencedOperationId(followUpSeq),
+                                        workspaceId = op.workspaceId,
+                                        accountUid = accountUid,
+                                        targetType = LocalOutboxTargetType.PROFILE_PERIOD,
+                                        operationType = LocalOutboxOpType.UPDATE_PERIOD,
+                                        targetRecordId = accountUid,
+                                        payloadJson = LocalOperationCodec.encodePeriodPayload(
+                                            LocalOperationCodec.PeriodOperationPayload(
+                                                period = followUpPeriod,
+                                                clientSeq = followUpSeq,
+                                            )
+                                        ),
+                                        expectedRemoteRevision = null,
+                                        expectedLegacyFingerprint = null,
+                                        expectedIncomeTargetJson = null,
+                                        state = LocalOutboxState.PENDING,
+                                        attemptCount = 0,
+                                        lastAttemptMs = null,
+                                        lastErrorMessage = null,
+                                        conflictExistingId = null,
+                                        createdAtMs = now,
+                                        updatedAtMs = now,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun executeSingleOutboxOp(
         op: LocalOutboxOperationEntity,
         accountUid: String,
+        isAmbiguousRetry: Boolean,
+        hasLaterPeriodSetter: Boolean,
     ): OpOutcome {
         if (!isAuthorizedFor(accountUid)) {
             return OpOutcome.AuthPaused("تسجيل الدخول مطلوب لإكمال المزامنة")
         }
         return try {
             when (op.targetType) {
-                LocalOutboxTargetType.INVOICE -> executeInvoiceOp(op, accountUid)
-                LocalOutboxTargetType.INCOME -> executeIncomeOp(op, accountUid)
+                LocalOutboxTargetType.INVOICE -> executeInvoiceOp(op, accountUid, isAmbiguousRetry)
+                LocalOutboxTargetType.INCOME -> executeIncomeOp(op, accountUid, isAmbiguousRetry, hasLaterPeriodSetter)
                 LocalOutboxTargetType.PROFILE_PERIOD -> executePeriodOp(op, accountUid)
                 else -> OpOutcome.Conflict("نوع عملية غير معروف", null)
             }
@@ -611,6 +944,7 @@ class LedgerSyncCoordinator(
     private suspend fun executeInvoiceOp(
         op: LocalOutboxOperationEntity,
         accountUid: String,
+        isAmbiguousRetry: Boolean,
     ): OpOutcome {
         val payload = LocalOperationCodec.decodeInvoicePayload(op.payloadJson)
         val categories = payload.categories.map { InvoiceCategory.fromWire(it) }.distinct()
@@ -635,27 +969,10 @@ class LedgerSyncCoordinator(
                 )
                 res.fold(
                     onSuccess = {
-                        val local = dao.getInvoiceEntity(op.workspaceId, op.targetRecordId)
-                        if (local != null) {
-                            dao.upsertInvoice(
-                                local.copy(
-                                    remoteRevision = local.remoteRevision ?: 1,
-                                    storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION.name,
-                                    schemaVersion = InvoiceV2Codec.SCHEMA_VERSION_V2,
-                                    syncStatus = LocalSyncStatus.SYNCED,
-                                    conflictMessage = null,
-                                )
-                            )
-                        }
-                        if (payload.receiptRef != null) {
-                            localRepository.receiptCustody.markCustody(
-                                workspaceId = op.workspaceId,
-                                receiptRef = payload.receiptRef,
-                                custodyState = LocalReceiptCustodyState.COMMITTED,
-                                ownerRecordId = op.targetRecordId,
-                            )
-                        }
-                        OpOutcome.Confirmed
+                        OpOutcome.Confirmed(
+                            confirmedInvoiceRevision = 1,
+                            invoicePayload = payload,
+                        )
                     },
                     onFailure = { mapFailureToOutcome(it, accountUid) },
                 )
@@ -664,9 +981,32 @@ class LedgerSyncCoordinator(
             LocalOutboxOpType.UPDATE,
             LocalOutboxOpType.UPGRADE_V1_TO_V2 -> {
                 val local = dao.getInvoiceEntity(op.workspaceId, op.targetRecordId)
+                val depId = payload.dependsOnOperationId
+                val resolvedBaseRev: Int? = if (depId != null) {
+                    val depOp = dao.getOutboxOperation(depId)
+                    if (depOp != null && depOp.state != LocalOutboxState.CONFIRMED) {
+                        return OpOutcome.RetryableFailure("بانتظار تأكيد العملية السابقة للفاتورة")
+                    }
+                    local?.remoteRevision
+                        ?: return OpOutcome.Conflict("لا يتوفر إصدار مؤكد من العملية السابقة للفاتورة", null)
+                } else {
+                    payload.baseRevision ?: local?.remoteRevision
+                }
+
+                val effectiveStorageFormat = if (op.operationType == LocalOutboxOpType.UPGRADE_V1_TO_V2) {
+                    InvoiceStorageFormat.LEGACY_V1
+                } else {
+                    InvoiceStorageFormat.V2_SUBCOLLECTION
+                }
+
                 val base = payload.toEditBase().copy(
-                    baseRevision = payload.baseRevision ?: local?.remoteRevision,
-                    legacyFingerprint = payload.legacyFingerprint ?: local?.legacyFingerprint,
+                    storageFormat = effectiveStorageFormat,
+                    baseRevision = resolvedBaseRev,
+                    legacyFingerprint = if (effectiveStorageFormat == InvoiceStorageFormat.LEGACY_V1) {
+                        payload.legacyFingerprint ?: local?.legacyFingerprint
+                    } else {
+                        null
+                    },
                 )
                 val res = remoteRepository.updateInvoice(
                     userId = accountUid,
@@ -682,66 +1022,62 @@ class LedgerSyncCoordinator(
                     currencyCode = payload.currencyCode,
                     customCurrencyLabel = payload.customCurrencyLabel,
                     editBase = base,
+                    reconcileAmbiguous = isAmbiguousRetry,
                 )
                 res.fold(
                     onSuccess = {
-                        val current = dao.getInvoiceEntity(op.workspaceId, op.targetRecordId)
-                        if (current != null) {
-                            val nextRev = if (op.operationType == LocalOutboxOpType.UPGRADE_V1_TO_V2) {
-                                1
-                            } else {
-                                (base.baseRevision ?: current.remoteRevision ?: 0) + 1
-                            }
-                            dao.upsertInvoice(
-                                current.copy(
-                                    storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION.name,
-                                    schemaVersion = InvoiceV2Codec.SCHEMA_VERSION_V2,
-                                    remoteRevision = nextRev,
-                                    legacyFingerprint = null,
-                                    syncStatus = LocalSyncStatus.SYNCED,
-                                    conflictMessage = null,
-                                )
-                            )
+                        val nextRev = if (op.operationType == LocalOutboxOpType.UPGRADE_V1_TO_V2) {
+                            1
+                        } else {
+                            (resolvedBaseRev ?: local?.remoteRevision ?: 0) + 1
                         }
-                        if (payload.receiptRef != null) {
-                            localRepository.receiptCustody.markCustody(
-                                workspaceId = op.workspaceId,
-                                receiptRef = payload.receiptRef,
-                                custodyState = LocalReceiptCustodyState.COMMITTED,
-                                ownerRecordId = op.targetRecordId,
-                            )
-                        }
-                        OpOutcome.Confirmed
+                        OpOutcome.Confirmed(
+                            confirmedInvoiceRevision = nextRev,
+                            invoicePayload = payload,
+                        )
                     },
                     onFailure = { mapFailureToOutcome(it, accountUid) },
                 )
             }
 
             LocalOutboxOpType.DELETE -> {
+                val local = dao.getInvoiceEntity(op.workspaceId, op.targetRecordId)
+                val depId = payload.dependsOnOperationId
+                val resolvedBase = if (depId != null) {
+                    val depOp = dao.getOutboxOperation(depId)
+                    if (depOp != null && depOp.state != LocalOutboxState.CONFIRMED) {
+                        return OpOutcome.RetryableFailure("بانتظار تأكيد العملية السابقة قبل الحذف")
+                    }
+                    val localFmt = local?.storageFormat?.let {
+                        runCatching { InvoiceStorageFormat.valueOf(it) }.getOrNull()
+                    } ?: payload.storageFormat
+                    payload.toEditBase().copy(
+                        storageFormat = localFmt,
+                        baseRevision = local?.remoteRevision ?: payload.baseRevision,
+                        baseItemCount = local?.remoteItemCount ?: payload.baseItemCount,
+                        legacyFingerprint = if (localFmt == InvoiceStorageFormat.V2_SUBCOLLECTION) {
+                            null
+                        } else {
+                            payload.legacyFingerprint ?: local?.legacyFingerprint
+                        },
+                    )
+                } else {
+                    payload.toEditBase()
+                }
                 val res = remoteRepository.deleteInvoice(
                     userId = accountUid,
                     invoiceId = op.targetRecordId,
-                    editBase = payload.toEditBase(),
+                    editBase = resolvedBase,
+                    reconcileAmbiguous = isAmbiguousRetry,
                 )
                 res.fold(
                     onSuccess = {
-                        val current = dao.getInvoiceEntity(op.workspaceId, op.targetRecordId)
-                        if (current != null) {
-                            dao.upsertInvoice(
-                                current.copy(
-                                    deletedLocally = true,
-                                    remoteDeletedTombstone = true,
-                                    syncStatus = LocalSyncStatus.SYNCED,
-                                    conflictMessage = null,
-                                )
-                            )
-                            localRepository.receiptCustody.deleteIfUnreferenced(
-                                workspaceId = op.workspaceId,
-                                ownerScopeId = accountUid,
-                                receiptRef = current.receiptRef,
-                            )
-                        }
-                        OpOutcome.Confirmed
+                        val tombstoneRev = resolvedBase.baseRevision?.plus(1)
+                        OpOutcome.Confirmed(
+                            confirmedInvoiceRevision = tombstoneRev,
+                            invoicePayload = payload,
+                            isInvoiceDeleted = true,
+                        )
                     },
                     onFailure = { mapFailureToOutcome(it, accountUid) },
                 )
@@ -754,6 +1090,8 @@ class LedgerSyncCoordinator(
     private suspend fun executeIncomeOp(
         op: LocalOutboxOperationEntity,
         accountUid: String,
+        isAmbiguousRetry: Boolean,
+        hasLaterPeriodSetter: Boolean,
     ): OpOutcome {
         return when (op.operationType) {
             LocalOutboxOpType.CREATE -> {
@@ -768,30 +1106,15 @@ class LedgerSyncCoordinator(
                     recordedAtMs = payload.recordedAtMs,
                     pendingIncomeId = op.targetRecordId,
                     expectedSubmittedIntent = payload.toNormalizedCreateIntent(),
+                    skipPeriodReplayIfIncomeAlreadyCommitted = isAmbiguousRetry && hasLaterPeriodSetter,
                 )
                 res.fold(
                     onSuccess = { outcome ->
-                        val local = dao.getIncomeEntity(op.workspaceId, op.targetRecordId)
-                        if (local != null) {
-                            dao.upsertIncome(
-                                local.copy(
-                                    syncStatus = LocalSyncStatus.SYNCED,
-                                    conflictMessage = null,
-                                )
-                            )
-                        }
                         when (outcome) {
-                            is IncomeSaveOutcome.FullSuccess -> OpOutcome.Confirmed
-                            is IncomeSaveOutcome.IncomeSavedPeriodUpdateFailed -> {
-                                // Income is confirmed; enqueue ONLY period preference update so
-                                // subsequent retry NEVER duplicates the income record.
-                                localRepository.updateSelectedPeriodLocal(
-                                    workspaceId = op.workspaceId,
-                                    accountUid = accountUid,
-                                    period = outcome.periodType,
-                                )
-                                OpOutcome.Confirmed
-                            }
+                            is IncomeSaveOutcome.FullSuccess -> OpOutcome.Confirmed()
+                            is IncomeSaveOutcome.IncomeSavedPeriodUpdateFailed -> OpOutcome.Confirmed(
+                                followUpPeriodToEnqueue = outcome.periodType,
+                            )
                         }
                     },
                     onFailure = { mapFailureToOutcome(it, accountUid) },
@@ -812,18 +1135,7 @@ class LedgerSyncCoordinator(
                     expectedSubmittedIntent = payload.toNormalizedCreateIntent(),
                 )
                 res.fold(
-                    onSuccess = {
-                        val local = dao.getIncomeEntity(op.workspaceId, op.targetRecordId)
-                        if (local != null) {
-                            dao.upsertIncome(
-                                local.copy(
-                                    syncStatus = LocalSyncStatus.SYNCED,
-                                    conflictMessage = null,
-                                )
-                            )
-                        }
-                        OpOutcome.Confirmed
-                    },
+                    onSuccess = { OpOutcome.Confirmed() },
                     onFailure = { mapFailureToOutcome(it, accountUid) },
                 )
             }
@@ -836,12 +1148,10 @@ class LedgerSyncCoordinator(
                     userId = accountUid,
                     incomeId = op.targetRecordId,
                     expectedTarget = target,
+                    reconcileAmbiguous = isAmbiguousRetry,
                 )
                 res.fold(
-                    onSuccess = {
-                        dao.deleteIncomeHard(op.workspaceId, op.targetRecordId)
-                        OpOutcome.Confirmed
-                    },
+                    onSuccess = { OpOutcome.Confirmed(isIncomeDeleted = true) },
                     onFailure = { mapFailureToOutcome(it, accountUid) },
                 )
             }
@@ -857,7 +1167,7 @@ class LedgerSyncCoordinator(
         val payload = LocalOperationCodec.decodePeriodPayload(op.payloadJson)
         val res = remoteRepository.updateSelectedPeriod(accountUid, payload.period)
         return res.fold(
-            onSuccess = { OpOutcome.Confirmed },
+            onSuccess = { OpOutcome.Confirmed() },
             onFailure = { mapFailureToOutcome(it, accountUid) },
         )
     }
@@ -927,19 +1237,14 @@ class LedgerSyncCoordinator(
         overrideBadge: AccountSyncBadgeState? = null,
         overrideMessage: String? = null,
     ) {
-        val ws = dao.getWorkspace(workspaceId)
+        val snap = localRepository.readWorkspaceSnapshotAtomically(workspaceId)
+        val ws = snap.workspace
         if (ws == null || ws.workspaceType == LocalWorkspaceType.GUEST) {
             setGuestLocalOnlyStatus()
             return
         }
-        val unconfirmed = dao.getUnconfirmedOutbox(workspaceId)
-        val pendingCount = unconfirmed.count {
-            it.state == LocalOutboxState.PENDING ||
-                it.state == LocalOutboxState.IN_FLIGHT ||
-                it.state == LocalOutboxState.AMBIGUOUS ||
-                it.state == LocalOutboxState.PAUSED_AUTH
-        }
-        val conflictCount = unconfirmed.count { it.state == LocalOutboxState.CONFLICT }
+        val pendingCount = snap.pendingSyncCount
+        val conflictCount = snap.conflictCount
         val isHydrated = ws.cloudCoverageState == LocalCloudCoverageState.HYDRATED_CONFIRMED
 
         val badge = overrideBadge ?: when {

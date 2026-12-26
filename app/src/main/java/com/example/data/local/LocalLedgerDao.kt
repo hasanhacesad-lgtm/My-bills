@@ -8,6 +8,21 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+data class LocalWorkspaceAtomicBundle(
+    val workspace: LocalWorkspaceEntity?,
+    val invoicesWithItems: List<LocalInvoiceWithItems>,
+    val incomes: List<LocalIncomeEntity>,
+    val unconfirmedOutbox: List<LocalOutboxOperationEntity>,
+)
+
+data class LocalReceiptRefCheckBundle(
+    val invoiceCount: Int,
+    val draftCount: Int,
+    val transferCount: Int,
+    val unconfirmedInvoiceOutbox: List<LocalOutboxOperationEntity>,
+    val receiptEntity: LocalReceiptEntity?,
+)
+
 @Dao
 interface LocalLedgerDao {
 
@@ -48,6 +63,34 @@ interface LocalLedgerDao {
     @Query(
         """
         UPDATE local_workspaces
+        SET selectedPeriod = :period, localGeneration = :nextGeneration, updatedAtMs = :updatedAtMs
+        WHERE workspaceId = :workspaceId
+        """
+    )
+    suspend fun updateWorkspacePeriodWithGeneration(
+        workspaceId: String,
+        period: String,
+        nextGeneration: Long,
+        updatedAtMs: Long,
+    )
+
+    @Query(
+        """
+        UPDATE local_workspaces
+        SET localGeneration = CASE WHEN localGeneration < :nextGeneration THEN :nextGeneration ELSE localGeneration END,
+            updatedAtMs = :updatedAtMs
+        WHERE workspaceId = :workspaceId
+        """
+    )
+    suspend fun bumpWorkspaceGeneration(
+        workspaceId: String,
+        nextGeneration: Long,
+        updatedAtMs: Long,
+    )
+
+    @Query(
+        """
+        UPDATE local_workspaces
         SET cloudCoverageState = :coverageState,
             lastConfirmedSyncMs = COALESCE(:lastConfirmedSyncMs, lastConfirmedSyncMs),
             updatedAtMs = :updatedAtMs
@@ -60,6 +103,20 @@ interface LocalLedgerDao {
         lastConfirmedSyncMs: Long?,
         updatedAtMs: Long,
     )
+
+    @Transaction
+    suspend fun readWorkspaceSnapshotAtomically(workspaceId: String): LocalWorkspaceAtomicBundle {
+        val ws = getWorkspace(workspaceId)
+        val invoices = getActiveInvoicesWithItems(workspaceId)
+        val incomes = getActiveIncomes(workspaceId)
+        val outbox = getUnconfirmedOutbox(workspaceId)
+        return LocalWorkspaceAtomicBundle(
+            workspace = ws,
+            invoicesWithItems = invoices,
+            incomes = incomes,
+            unconfirmedOutbox = outbox,
+        )
+    }
 
     // ---- Invoices & Line Items ----
 
@@ -339,6 +396,28 @@ interface LocalLedgerDao {
     )
     suspend fun countTransferItemsReferencingReceipt(workspaceId: String, receiptRef: String): Int
 
+    @Query(
+        """
+        SELECT * FROM local_outbox_operations
+        WHERE workspaceId = :workspaceId
+          AND targetType = 'INVOICE'
+          AND state != 'CONFIRMED'
+        """
+    )
+    suspend fun getUnconfirmedInvoiceOutbox(workspaceId: String): List<LocalOutboxOperationEntity>
+
+    @Transaction
+    suspend fun readReceiptRefCheckAtomically(
+        workspaceId: String,
+        receiptRef: String,
+    ): LocalReceiptRefCheckBundle = LocalReceiptRefCheckBundle(
+        invoiceCount = countInvoicesReferencingReceipt(workspaceId, receiptRef),
+        draftCount = countDraftsReferencingReceipt(workspaceId, receiptRef),
+        transferCount = countTransferItemsReferencingReceipt(workspaceId, receiptRef),
+        unconfirmedInvoiceOutbox = getUnconfirmedInvoiceOutbox(workspaceId),
+        receiptEntity = getReceipt(workspaceId, receiptRef),
+    )
+
     // ---- Outbox Operations ----
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -420,6 +499,44 @@ interface LocalLedgerDao {
     @Query("DELETE FROM local_outbox_operations WHERE operationId = :operationId")
     suspend fun deleteOutboxOperation(operationId: String)
 
+    @Query("SELECT operationId FROM local_outbox_operations WHERE workspaceId = :workspaceId")
+    suspend fun getAllOutboxOperationIds(workspaceId: String): List<String>
+
+    @Query(
+        """
+        UPDATE local_outbox_operations
+        SET state = 'IN_FLIGHT',
+            attemptCount = :nextAttempt,
+            lastAttemptMs = :attemptNowMs,
+            lastErrorMessage = NULL,
+            updatedAtMs = :attemptNowMs
+        WHERE operationId = :operationId
+          AND workspaceId = :workspaceId
+          AND accountUid = :accountUid
+          AND state IN ('PENDING', 'AMBIGUOUS')
+        """
+    )
+    suspend fun claimOutboxOperation(
+        operationId: String,
+        workspaceId: String,
+        accountUid: String,
+        nextAttempt: Int,
+        attemptNowMs: Long,
+    ): Int
+
+    @Query(
+        """
+        UPDATE local_outbox_operations
+        SET payloadJson = :payloadJson, updatedAtMs = :updatedAtMs
+        WHERE operationId = :operationId
+        """
+    )
+    suspend fun updateOutboxPayloadJson(
+        operationId: String,
+        payloadJson: String,
+        updatedAtMs: Long,
+    )
+
     @Query(
         """
         DELETE FROM local_outbox_operations
@@ -429,6 +546,17 @@ interface LocalLedgerDao {
         """
     )
     suspend fun supersedePendingPeriodOutbox(workspaceId: String)
+
+    @Query(
+        """
+        DELETE FROM local_outbox_operations
+        WHERE workspaceId = :workspaceId
+          AND targetType = 'PROFILE_PERIOD'
+          AND state IN ('PENDING', 'PAUSED_AUTH')
+          AND attemptCount = 0
+        """
+    )
+    suspend fun supersedeUnattemptedPendingPeriodOutbox(workspaceId: String)
 
     // ---- Durable Drafts ----
 

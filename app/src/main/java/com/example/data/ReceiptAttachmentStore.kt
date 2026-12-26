@@ -349,6 +349,62 @@ object ReceiptAttachmentStore {
         return file.delete()
     }
 
+    internal enum class LocalReceiptDeleteOutcome {
+        DELETED,
+        ALREADY_MISSING,
+        FAILED_IO,
+        REJECTED_OWNERSHIP_OR_PATH,
+    }
+
+    /**
+     * Deletes an owned local-receipt file with strict owner/containment verification and
+     * distinguishes physical delete failure (`FAILED_IO`) from missing files (`ALREADY_MISSING`)
+     * so custody tracking is never falsely removed when disk deletion fails.
+     */
+    internal fun deleteLocalReceiptIfOwnedVerified(
+        filesDir: File,
+        uid: String?,
+        rawRef: String?,
+        expectedSha256: String? = null,
+        expectedSizeBytes: Long? = null,
+    ): LocalReceiptDeleteOutcome {
+        if (uid.isNullOrBlank() || rawRef.isNullOrBlank()) {
+            return LocalReceiptDeleteOutcome.REJECTED_OWNERSHIP_OR_PATH
+        }
+        val trimmed = rawRef.trim()
+        val match = LOCAL_REF_REGEX.matchEntire(trimmed)
+            ?: return LocalReceiptDeleteOutcome.REJECTED_OWNERSHIP_OR_PATH
+        if (match.groupValues[1] != uidScopeHash(uid)) {
+            return LocalReceiptDeleteOutcome.REJECTED_OWNERSHIP_OR_PATH
+        }
+        val fileName = "${match.groupValues[2]}.${match.groupValues[3]}"
+        val uidDir = uidReceiptsDir(filesDir, uid)
+        val file = File(uidDir, fileName)
+        if (!file.exists()) {
+            return LocalReceiptDeleteOutcome.ALREADY_MISSING
+        }
+        if (!file.isFile) {
+            return LocalReceiptDeleteOutcome.REJECTED_OWNERSHIP_OR_PATH
+        }
+        if (!isContainedNonSymlinkFile(uidDir, file)) {
+            return LocalReceiptDeleteOutcome.REJECTED_OWNERSHIP_OR_PATH
+        }
+        if (expectedSizeBytes != null && expectedSizeBytes > 0L && file.length() != expectedSizeBytes) {
+            return LocalReceiptDeleteOutcome.FAILED_IO
+        }
+        if (!expectedSha256.isNullOrBlank()) {
+            val actualSha = runCatching { computeFileSha256(file) }.getOrNull()
+            if (actualSha == null || !actualSha.equals(expectedSha256, ignoreCase = true)) {
+                return LocalReceiptDeleteOutcome.FAILED_IO
+            }
+        }
+        return if (file.delete()) {
+            LocalReceiptDeleteOutcome.DELETED
+        } else {
+            LocalReceiptDeleteOutcome.FAILED_IO
+        }
+    }
+
     data class StagedReceiptMetadata(
         val opaqueRef: String,
         val localId: String,

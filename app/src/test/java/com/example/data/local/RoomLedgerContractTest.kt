@@ -11,8 +11,14 @@ import com.example.data.InvoiceCurrencyCode
 import com.example.data.InvoiceDraftLogic
 import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceSortOrder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -563,5 +569,224 @@ class RoomLedgerContractTest {
         requiredTables.forEach { table ->
             assertTrue("Missing table $table in exported Room schema", text.contains("\"$table\""))
         }
+    }
+
+    @Test
+    fun rA_workspaceAuthority_rejectsMismatchedWorkspaceOrUid_onMutationsAndAtomicRead() = runBlocking {
+        val t0 = 1_750_000_000_000L
+        val database = openFileBackedDb()
+        val repo = createRepo(database) { t0 }
+
+        val guestWs = repo.selectGuestMode()
+        val aliceWs = repo.ensureAccountWorkspace("uid_alice_auth")
+
+        // Guest workspace MUST reject non-null accountUid on mutations and atomic read
+        val guestWrongUidCreate = repo.createInvoiceLocal(
+            workspaceId = guestWs.workspaceId,
+            accountUid = "uid_alice_auth",
+            title = "مرفوض",
+            amount = 20.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = listOf(InvoiceLineItem(name = "خبز", price = 20.0, category = InvoiceCategory.GROCERIES.wireValue, quantity = 1, unitPrice = 20.0)),
+            invoiceDateMs = t0,
+        )
+        assertTrue(guestWrongUidCreate.isFailure)
+        assertTrue(repo.updateSelectedPeriodLocal(guestWs.workspaceId, "uid_alice_auth", CyclePeriod.WEEKLY).isFailure)
+
+        var guestReadRejected = false
+        try {
+            repo.readWorkspaceSnapshotAtomically(guestWs.workspaceId, expectedAccountUid = "uid_alice_auth")
+        } catch (_: IllegalArgumentException) {
+            guestReadRejected = true
+        }
+        assertTrue(guestReadRejected)
+
+        // Account workspace MUST reject null or wrong accountUid
+        val aliceNullUidCreate = repo.createInvoiceLocal(
+            workspaceId = aliceWs.workspaceId,
+            accountUid = null,
+            title = "مرفوض",
+            amount = 20.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = listOf(InvoiceLineItem(name = "خبز", price = 20.0, category = InvoiceCategory.GROCERIES.wireValue, quantity = 1, unitPrice = 20.0)),
+            invoiceDateMs = t0,
+        )
+        assertTrue(aliceNullUidCreate.isFailure)
+
+        val aliceWrongUidCreate = repo.createInvoiceLocal(
+            workspaceId = aliceWs.workspaceId,
+            accountUid = "uid_bob_intruder",
+            title = "مرفوض",
+            amount = 20.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = null,
+            lineItems = listOf(InvoiceLineItem(name = "خبز", price = 20.0, category = InvoiceCategory.GROCERIES.wireValue, quantity = 1, unitPrice = 20.0)),
+            invoiceDateMs = t0,
+        )
+        assertTrue(aliceWrongUidCreate.isFailure)
+        assertTrue(
+            repo.addIncomeLocal(
+                workspaceId = aliceWs.workspaceId,
+                accountUid = "uid_bob_intruder",
+                amount = 100.0,
+                periodType = CyclePeriod.MONTHLY,
+                cycleLabel = "حزيران",
+                cycleStartLabel = "15 حزيران",
+                source = null,
+                recordedAtMs = t0,
+            ).isFailure
+        )
+        assertTrue(repo.updateSelectedPeriodLocal(aliceWs.workspaceId, "uid_bob_intruder", CyclePeriod.WEEKLY).isFailure)
+
+        var accountReadRejected = false
+        try {
+            repo.readWorkspaceSnapshotAtomically(aliceWs.workspaceId, expectedAccountUid = "uid_bob_intruder")
+        } catch (_: IllegalArgumentException) {
+            accountReadRejected = true
+        }
+        assertTrue(accountReadRejected)
+
+        // Verify zero records leaked into either workspace
+        assertEquals(0, repo.readWorkspaceSnapshotAtomically(guestWs.workspaceId, expectedAccountUid = null).invoices.size)
+        assertEquals(0, repo.readWorkspaceSnapshotAtomically(aliceWs.workspaceId, expectedAccountUid = "uid_alice_auth").invoices.size)
+        assertEquals(0, database.localLedgerDao().getUnconfirmedOutbox(aliceWs.workspaceId).size)
+    }
+
+    @Test
+    fun rA_transactionalObservation_neverEmitsPartialMultiTableInvoiceLineState_andGuestSearchIsPureLocal() = runBlocking {
+        val t0 = 1_750_000_000_000L
+        val database = openFileBackedDb()
+        val repo = createRepo(database) { t0 }
+        val guest = repo.selectGuestMode()
+
+        val initialItems = (1..5).map { i ->
+            InvoiceLineItem(
+                name = "عنصر $i",
+                price = 10.0,
+                category = InvoiceCategory.GROCERIES.wireValue,
+                quantity = 1,
+                unitPrice = 10.0,
+            )
+        }
+        val invId = repo.createInvoiceLocal(
+            workspaceId = guest.workspaceId,
+            accountUid = null,
+            title = "خمسة أصناف",
+            amount = 50.0,
+            categories = listOf(InvoiceCategory.GROCERIES),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = "ملاحظة بحث",
+            lineItems = initialItems,
+            invoiceDateMs = t0,
+        ).getOrThrow()
+
+        val firstEmissionReady = CompletableDeferred<Unit>()
+        val collected = async {
+            withTimeout(10_000L) {
+                repo.observeWorkspaceSnapshot(guest.workspaceId)
+                    .onEach { firstEmissionReady.complete(Unit) }
+                    .take(2)
+                    .toList()
+            }
+        }
+
+        // Wait deterministically until initial snapshot is observed, then atomically shrink 5 -> 2 items
+        firstEmissionReady.await()
+        val snapBefore = repo.readWorkspaceSnapshotAtomically(guest.workspaceId, expectedAccountUid = null)
+        assertEquals(5, snapBefore.invoices.single().lineItems.size)
+        assertEquals(5_000L, snapBefore.invoices.single().amountMinor)
+
+        repo.updateInvoiceLocal(
+            workspaceId = guest.workspaceId,
+            accountUid = null,
+            invoiceId = invId,
+            title = "صنفان فقط",
+            amount = 35.0,
+            categories = listOf(InvoiceCategory.TRANSPORT),
+            hasReceiptPhoto = false,
+            receiptPhotoUri = null,
+            notes = "بحث محلي فقط",
+            lineItems = listOf(
+                InvoiceLineItem(name = "تذكرة أ", price = 20.0, category = InvoiceCategory.TRANSPORT.wireValue, quantity = 1, unitPrice = 20.0),
+                InvoiceLineItem(name = "تذكرة ب", price = 15.0, category = InvoiceCategory.TRANSPORT.wireValue, quantity = 1, unitPrice = 15.0),
+            ),
+            invoiceDateMs = t0,
+        ).getOrThrow()
+
+        val snapshots = collected.await()
+        assertEquals(2, snapshots.size)
+        snapshots.forEach { snap ->
+            snap.invoices.forEach { inv ->
+                val sumLineMinor = inv.lineItems.sumOf { it.resolvedLineTotalMinor() ?: 0L }
+                assertEquals(
+                    "Transactional snapshot must never mix parent amountMinor with partial line items",
+                    inv.amountMinor,
+                    sumLineMinor,
+                )
+            }
+        }
+        val finalSnap = repo.readWorkspaceSnapshotAtomically(guest.workspaceId, expectedAccountUid = null)
+        assertEquals(2, finalSnap.invoices.single().lineItems.size)
+        assertEquals(3_500L, finalSnap.invoices.single().amountMinor)
+
+        val projected = DashboardProjection.project(
+            invoices = finalSnap.invoices,
+            incomes = finalSnap.incomes,
+            period = CyclePeriod.MONTHLY,
+            query = "تذكرة ب",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = t0 + 1_000L,
+            timeZone = TimeZone.getTimeZone("Europe/Istanbul"),
+        )
+        assertEquals(1, projected.filteredInvoices.size)
+        assertEquals(invId, projected.filteredInvoices.single().id)
+        assertEquals(0, database.localLedgerDao().getUnconfirmedOutbox(guest.workspaceId).size)
+    }
+
+    @Test
+    fun rB3_selectedPeriodTransactionRollback_revertsWorkspacePeriodAndGenerationAtomically() = runBlocking {
+        val t0 = 1_750_000_000_000L
+        val db1 = openFileBackedDb()
+        val repo1 = createRepo(db1) { t0 }
+        val accountWs = repo1.selectAccountMode("uid_period_rollback")
+
+        val beforeWs = db1.localLedgerDao().getWorkspace(accountWs.workspaceId)!!
+        assertEquals(CyclePeriod.MONTHLY.wireValue, beforeWs.selectedPeriod)
+        val beforeGen = beforeWs.localGeneration
+
+        // Inject a failure right before outbox enqueue inside the single Room transaction
+        repo1.onBeforePeriodOutboxEnqueueInTx = {
+            throw IllegalStateException("Simulated SQLite outbox enqueue failure")
+        }
+        val failedResult = repo1.updateSelectedPeriodLocal(
+            workspaceId = accountWs.workspaceId,
+            accountUid = "uid_period_rollback",
+            period = CyclePeriod.WEEKLY,
+        )
+        assertTrue("Expected period update to fail when outbox enqueue throws", failedResult.isFailure)
+
+        // Verify workspace selectedPeriod & localGeneration rolled back completely + 0 outbox rows
+        val afterFailWs = db1.localLedgerDao().getWorkspace(accountWs.workspaceId)!!
+        assertEquals(CyclePeriod.MONTHLY.wireValue, afterFailWs.selectedPeriod)
+        assertEquals(beforeGen, afterFailWs.localGeneration)
+        assertEquals(0, db1.localLedgerDao().getUnconfirmedOutbox(accountWs.workspaceId).size)
+
+        // Verify rollback persists cleanly after closing and reopening SQLite file
+        db1.close()
+        db = null
+        val db2 = openFileBackedDb()
+        val reopenedWs = db2.localLedgerDao().getWorkspace(accountWs.workspaceId)!!
+        assertEquals(CyclePeriod.MONTHLY.wireValue, reopenedWs.selectedPeriod)
+        assertEquals(beforeGen, reopenedWs.localGeneration)
+        assertEquals(0, db2.localLedgerDao().getUnconfirmedOutbox(accountWs.workspaceId).size)
     }
 }

@@ -82,8 +82,10 @@ import com.example.data.Invoice
 import com.example.data.InvoiceEditBase
 import com.example.data.InvoiceSortOrder
 import com.example.data.ValidatedInvoiceSnapshot
+import com.example.data.local.LocalDraftKind
 import com.example.data.sync.AccountSyncBadgeState
 import com.example.ui.AuthenticatedRoute
+import com.example.ui.DraftRecoveryPromptState
 import com.example.ui.FawateeriUiState
 import com.example.ui.FawateeriViewModel
 import com.example.ui.GuestTransferUiState
@@ -471,6 +473,7 @@ private fun FawateeriWorkspaceShell(
     val pendingCreateConflict by viewModel.pendingCreateConflict.collectAsStateWithLifecycle()
     val pendingCreateConflictState by viewModel.pendingCreateConflictState.collectAsStateWithLifecycle()
     val pendingIncomeStatusState by viewModel.pendingIncomeStatusState.collectAsStateWithLifecycle()
+    val draftRecoveryPrompt by viewModel.draftRecoveryPrompt.collectAsStateWithLifecycle()
     val hostEvent by hostViewModel.hostEvents.collectAsStateWithLifecycle()
     val snackbarHostState = remember(sessionKey) { SnackbarHostState() }
 
@@ -636,23 +639,9 @@ private fun FawateeriWorkspaceShell(
             viewModel.updateInvoiceEditorDraft(expectedRouteId = routeId, transform = transform)
         },
         onBackFromInvoiceEditor = {
-            val draft = viewModel.invoiceEditorDraft.value
-            val hasPendingCreate = viewModel.currentPendingCreateOperation() != null
-            val hasActiveOperation = viewModel.isSaving.value || viewModel.activeOperationOwner.value != null
+            // R-C / R-D: ViewModel serializes draft clear + unreferenced staged receipt cleanup
+            // under invoiceDraftIoMutex and never touches committedReceiptRef.
             viewModel.navigateBackFromInvoiceEditor()
-            if (draft != null && !hasPendingCreate && !hasActiveOperation) {
-                val staged = draft.stagedReceiptRef
-                if (!staged.isNullOrBlank() && staged != draft.committedReceiptRef) {
-                    scope.launch {
-                        // R1: Never delete staged bytes while still held by any invoice, draft, outbox, or transfer.
-                        hostViewModel.receiptCustody.deleteIfUnreferenced(
-                            workspaceId = activeWorkspace.workspaceId,
-                            ownerScopeId = receiptOwnerScopeId,
-                            receiptRef = staged,
-                        )
-                    }
-                }
-            }
         },
         onOpenConflictedSavedInvoice = { invoiceId ->
             viewModel.openConflictedSavedInvoice(invoiceId)
@@ -708,6 +697,9 @@ private fun FawateeriWorkspaceShell(
         onSignInForSyncClick = if (activeWorkspace.isGuest) onSignInForSyncFromGuest else null,
         onRetrySyncClick = if (!activeWorkspace.isGuest) viewModel::retrySyncNow else null,
         onOpenGuestTransferClick = if (!activeWorkspace.isGuest) hostViewModel::openGuestTransferPromptIfAvailable else null,
+        draftRecoveryPrompt = draftRecoveryPrompt,
+        onDismissDraftRecoveryPrompt = viewModel::dismissDraftRecoveryPrompt,
+        onDiscardCorruptDraft = viewModel::discardCorruptDraft,
     )
 }
 
@@ -778,6 +770,9 @@ internal fun FawateeriAuthenticatedShellContent(
     onSignInForSyncClick: (() -> Unit)? = null,
     onRetrySyncClick: (() -> Unit)? = null,
     onOpenGuestTransferClick: (() -> Unit)? = null,
+    draftRecoveryPrompt: DraftRecoveryPromptState? = null,
+    onDismissDraftRecoveryPrompt: (() -> Unit)? = null,
+    onDiscardCorruptDraft: ((String) -> Unit)? = null,
 ) {
     val extras = FawateeriThemeExtras.colors
     val useExternalNavigation = externalRoute != null
@@ -890,6 +885,18 @@ internal fun FawateeriAuthenticatedShellContent(
                                     onRetry = onRetry,
                                 )
                             }
+                            if (draftRecoveryPrompt != null &&
+                                (draftRecoveryPrompt.draftKind == LocalDraftKind.NEW_INVOICE ||
+                                    draftRecoveryPrompt.draftKind == LocalDraftKind.EDIT_INVOICE) &&
+                                onDismissDraftRecoveryPrompt != null &&
+                                onDiscardCorruptDraft != null
+                            ) {
+                                DraftRecoveryBanner(
+                                    prompt = draftRecoveryPrompt,
+                                    onDismiss = onDismissDraftRecoveryPrompt,
+                                    onDiscard = { onDiscardCorruptDraft(draftRecoveryPrompt.draftKind) },
+                                )
+                            }
 
                             key(editorSessionKey) {
                                 InvoiceEditorScreen(
@@ -977,6 +984,17 @@ internal fun FawateeriAuthenticatedShellContent(
                                     CompactSyncStatusBanner(
                                         message = syncStatusText,
                                         onRetry = onRetry,
+                                    )
+                                }
+                                if (draftRecoveryPrompt != null &&
+                                    draftRecoveryPrompt.draftKind == LocalDraftKind.INCOME_ENTRY &&
+                                    onDismissDraftRecoveryPrompt != null &&
+                                    onDiscardCorruptDraft != null
+                                ) {
+                                    DraftRecoveryBanner(
+                                        prompt = draftRecoveryPrompt,
+                                        onDismiss = onDismissDraftRecoveryPrompt,
+                                        onDiscard = { onDiscardCorruptDraft(draftRecoveryPrompt.draftKind) },
                                     )
                                 }
                                 IncomeEntryScreen(
@@ -1404,6 +1422,69 @@ private fun PendingCreateConflictBanner(
                 ) {
                     Text(
                         text = stringResource(R.string.conflict_start_new_invoice),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraftRecoveryBanner(
+    prompt: DraftRecoveryPromptState,
+    onDismiss: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    val extras = FawateeriThemeExtras.colors
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = extras.surfaceElevated,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .testTag("draft_recovery_banner"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = prompt.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("draft_recovery_banner_text"),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("draft_recovery_dismiss_button"),
+                ) {
+                    Text(
+                        text = "تجاهل",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                TextButton(
+                    onClick = onDiscard,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("draft_recovery_discard_button"),
+                ) {
+                    Text(
+                        text = "حذف المسودة",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )

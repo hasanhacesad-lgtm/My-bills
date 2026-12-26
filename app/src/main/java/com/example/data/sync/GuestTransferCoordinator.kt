@@ -1,5 +1,6 @@
 package com.example.data.sync
 
+import androidx.room.withTransaction
 import com.example.data.CyclePeriod
 import com.example.data.InvoiceCurrencyCode
 import com.example.data.InvoiceStorageFormat
@@ -411,38 +412,53 @@ class GuestTransferCoordinator(
                             )
                         }
                         val outboxId = "op_tr_${item.targetRecordId}"
-                        val existingOutbox = dao.getOutboxOperation(outboxId)
-                        val outboxOp = existingOutbox ?: LocalOutboxOperationEntity(
-                            operationId = outboxId,
-                            workspaceId = targetAccountWorkspaceId,
-                            accountUid = targetAccountUid,
-                            targetType = LocalOutboxTargetType.INVOICE,
-                            operationType = LocalOutboxOpType.CREATE,
-                            targetRecordId = item.targetRecordId,
-                            payloadJson = LocalOperationCodec.encodeInvoicePayload(targetPayload),
-                            expectedRemoteRevision = null,
-                            expectedLegacyFingerprint = null,
-                            expectedIncomeTargetJson = null,
-                            state = LocalOutboxState.PENDING,
-                            attemptCount = 0,
-                            lastAttemptMs = null,
-                            lastErrorMessage = null,
-                            conflictExistingId = null,
-                            createdAtMs = itemNow,
-                            updatedAtMs = itemNow,
-                        )
-                        val updatedItem = item.copy(
-                            targetReceiptRef = copiedTargetReceiptRef,
-                            state = LocalTransferItemState.QUEUED_REMOTE,
-                            errorMessage = null,
-                            updatedAtMs = itemNow,
-                        )
-                        dao.applyTransferredInvoiceAtomically(
-                            targetInvoice = targetInvoice,
-                            targetLines = targetLines,
-                            outboxOp = outboxOp,
-                            transferItem = updatedItem,
-                        )
+                        localRepository.database.withTransaction {
+                            val existingOutbox = dao.getOutboxOperation(outboxId)
+                            val outboxOp = if (existingOutbox != null) {
+                                existingOutbox
+                            } else {
+                                val seq = localRepository.nextMonotonicOutboxSequenceInTx(
+                                    workspaceId = targetAccountWorkspaceId,
+                                    nowMs = itemNow,
+                                )
+                                val sequencedPayload = targetPayload.copy(
+                                    intentSeq = seq,
+                                    targetLocalGeneration = 1L,
+                                    hasExplicitPreviousReceiptMetadata = true,
+                                )
+                                LocalOutboxOperationEntity(
+                                    operationId = outboxId,
+                                    workspaceId = targetAccountWorkspaceId,
+                                    accountUid = targetAccountUid,
+                                    targetType = LocalOutboxTargetType.INVOICE,
+                                    operationType = LocalOutboxOpType.CREATE,
+                                    targetRecordId = item.targetRecordId,
+                                    payloadJson = LocalOperationCodec.encodeInvoicePayload(sequencedPayload),
+                                    expectedRemoteRevision = null,
+                                    expectedLegacyFingerprint = null,
+                                    expectedIncomeTargetJson = null,
+                                    state = LocalOutboxState.PENDING,
+                                    attemptCount = 0,
+                                    lastAttemptMs = null,
+                                    lastErrorMessage = null,
+                                    conflictExistingId = null,
+                                    createdAtMs = itemNow,
+                                    updatedAtMs = itemNow,
+                                )
+                            }
+                            val updatedItem = item.copy(
+                                targetReceiptRef = copiedTargetReceiptRef,
+                                state = LocalTransferItemState.QUEUED_REMOTE,
+                                errorMessage = null,
+                                updatedAtMs = itemNow,
+                            )
+                            dao.applyTransferredInvoiceAtomically(
+                                targetInvoice = targetInvoice,
+                                targetLines = targetLines,
+                                outboxOp = outboxOp,
+                                transferItem = updatedItem,
+                            )
+                        }
                     }
 
                     LocalTransferRecordType.INCOME -> {
@@ -466,36 +482,50 @@ class GuestTransferCoordinator(
                             conflictMessage = null,
                         )
                         val outboxId = "op_tr_${item.targetRecordId}"
-                        val existingOutbox = dao.getOutboxOperation(outboxId)
-                        val outboxOp = existingOutbox ?: LocalOutboxOperationEntity(
-                            operationId = outboxId,
-                            workspaceId = targetAccountWorkspaceId,
-                            accountUid = targetAccountUid,
-                            targetType = LocalOutboxTargetType.INCOME,
-                            operationType = LocalOutboxOpType.HISTORICAL_INCOME_CREATE,
-                            targetRecordId = item.targetRecordId,
-                            payloadJson = LocalOperationCodec.encodeIncomePayload(frozenPayload),
-                            expectedRemoteRevision = null,
-                            expectedLegacyFingerprint = null,
-                            expectedIncomeTargetJson = null,
-                            state = LocalOutboxState.PENDING,
-                            attemptCount = 0,
-                            lastAttemptMs = null,
-                            lastErrorMessage = null,
-                            conflictExistingId = null,
-                            createdAtMs = itemNow,
-                            updatedAtMs = itemNow,
-                        )
-                        val updatedItem = item.copy(
-                            state = LocalTransferItemState.QUEUED_REMOTE,
-                            errorMessage = null,
-                            updatedAtMs = itemNow,
-                        )
-                        dao.applyTransferredIncomeAtomically(
-                            targetIncome = targetIncome,
-                            outboxOp = outboxOp,
-                            transferItem = updatedItem,
-                        )
+                        localRepository.database.withTransaction {
+                            val existingOutbox = dao.getOutboxOperation(outboxId)
+                            val outboxOp = if (existingOutbox != null) {
+                                existingOutbox
+                            } else {
+                                val seq = localRepository.nextMonotonicOutboxSequenceInTx(
+                                    workspaceId = targetAccountWorkspaceId,
+                                    nowMs = itemNow,
+                                )
+                                val sequencedPayload = frozenPayload.copy(
+                                    intentSeq = seq,
+                                    targetLocalGeneration = 1L,
+                                )
+                                LocalOutboxOperationEntity(
+                                    operationId = outboxId,
+                                    workspaceId = targetAccountWorkspaceId,
+                                    accountUid = targetAccountUid,
+                                    targetType = LocalOutboxTargetType.INCOME,
+                                    operationType = LocalOutboxOpType.HISTORICAL_INCOME_CREATE,
+                                    targetRecordId = item.targetRecordId,
+                                    payloadJson = LocalOperationCodec.encodeIncomePayload(sequencedPayload),
+                                    expectedRemoteRevision = null,
+                                    expectedLegacyFingerprint = null,
+                                    expectedIncomeTargetJson = null,
+                                    state = LocalOutboxState.PENDING,
+                                    attemptCount = 0,
+                                    lastAttemptMs = null,
+                                    lastErrorMessage = null,
+                                    conflictExistingId = null,
+                                    createdAtMs = itemNow,
+                                    updatedAtMs = itemNow,
+                                )
+                            }
+                            val updatedItem = item.copy(
+                                state = LocalTransferItemState.QUEUED_REMOTE,
+                                errorMessage = null,
+                                updatedAtMs = itemNow,
+                            )
+                            dao.applyTransferredIncomeAtomically(
+                                targetIncome = targetIncome,
+                                outboxOp = outboxOp,
+                                transferItem = updatedItem,
+                            )
+                        }
                     }
                 }
             }

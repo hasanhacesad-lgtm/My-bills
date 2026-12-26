@@ -3,19 +3,14 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.MetadataChanges
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -25,9 +20,9 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.tasks.await
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -56,6 +51,7 @@ class FawateeriRepository internal constructor(
     private val periodUpdateProvider: (suspend (String, CyclePeriod) -> Result<Unit>)? = null,
     private val profileObservationProvider: ((String) -> Flow<ProfileObservation>)? = null,
     private val incomesObservationProvider: ((String) -> Flow<IncomeObservation>)? = null,
+    private val incomeDataSource: IncomeDataSource? = db?.let { FirestoreIncomeDataSource(it) },
 ) {
     constructor(
         db: FirebaseFirestore,
@@ -65,6 +61,7 @@ class FawateeriRepository internal constructor(
         auth = auth,
         invoiceDataSource = FirestoreInvoiceDataSource(db),
         currentUidProvider = { auth.currentUser?.uid },
+        incomeDataSource = FirestoreIncomeDataSource(db),
     )
 
     constructor(context: Context) : this(
@@ -160,14 +157,128 @@ class FawateeriRepository internal constructor(
         return uid
     }
 
-    private fun requireDb(): FirebaseFirestore =
-        requireNotNull(db) { "FirebaseFirestore instance unavailable" }
+    private fun requireIncomeDataSource(): IncomeDataSource =
+        requireNotNull(incomeDataSource) { "IncomeDataSource unavailable" }
 
     fun generatePendingInvoiceId(userId: String): String {
         val uid = requireUserId(userId)
         val generated = invoiceDataSource.generateInvoiceId(uid)
         require(InvoiceV2Codec.isValidId(generated)) { "Generated invoice ID invalid" }
         return generated
+    }
+
+    fun generatePendingIncomeId(userId: String): String {
+        val uid = requireUserId(userId)
+        val generated = requireIncomeDataSource().generateIncomeId(uid)
+        require(InvoiceV2Codec.isValidId(generated)) { "Generated income ID invalid" }
+        return generated
+    }
+
+    internal fun decodeUserProfileStrict(raw: RawDocument, expectedUid: String): UserProfile {
+        val data = raw.data
+        val owner = data["userId"] as? String
+        if (owner != expectedUid) {
+            throw IncomeDataIntegrityException(raw.id, "profile_owner_mismatch")
+        }
+        val rawPeriod = data["selectedPeriod"] as? String
+        val parsedPeriod = CyclePeriod.fromWireStrict(rawPeriod)
+            ?: throw IncomeDataIntegrityException(raw.id, "profile_invalid_selected_period")
+        val seededRaw = data["seededDefaults"]
+        val seeded = when (seededRaw) {
+            null -> false
+            is Boolean -> seededRaw
+            else -> throw IncomeDataIntegrityException(raw.id, "profile_invalid_seeded_defaults")
+        }
+        val createdAt = when (val v = data["createdAt"]) {
+            null -> null
+            is Timestamp -> v
+            else -> throw IncomeDataIntegrityException(raw.id, "profile_invalid_created_at")
+        }
+        val updatedAt = when (val v = data["updatedAt"]) {
+            null -> null
+            is Timestamp -> v
+            else -> throw IncomeDataIntegrityException(raw.id, "profile_invalid_updated_at")
+        }
+        return UserProfile(
+            id = raw.id,
+            userId = owner,
+            selectedPeriod = parsedPeriod.wireValue,
+            seededDefaults = seeded,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
+    }
+
+    internal fun decodeIncomeRecordStrict(raw: RawDocument, expectedUid: String): IncomeRecord {
+        val data = raw.data
+        val owner = data["userId"] as? String
+        if (owner != expectedUid) {
+            throw IncomeDataIntegrityException(raw.id, "income_owner_mismatch")
+        }
+        val amountNum = data["amount"] as? Number
+            ?: throw IncomeDataIntegrityException(raw.id, "income_missing_amount")
+        val amountDouble = amountNum.toDouble()
+        val amountMinor = InvoiceDraftLogic.doubleToExactMinorUnitsStrict(amountDouble)
+            ?: throw IncomeDataIntegrityException(raw.id, "income_amount_precision_invalid")
+        if (amountMinor !in 1L..InvoiceV2Codec.MAX_AMOUNT_MINOR) {
+            throw IncomeDataIntegrityException(raw.id, "income_amount_out_of_bounds")
+        }
+        val rawPeriod = data["periodType"] as? String
+        val period = CyclePeriod.fromWireStrict(rawPeriod)
+            ?: throw IncomeDataIntegrityException(raw.id, "income_invalid_period_type")
+        val cycleLabel = (data["cycleLabel"] as? String)?.trim()
+            ?: throw IncomeDataIntegrityException(raw.id, "income_missing_cycle_label")
+        if (cycleLabel.isEmpty() || cycleLabel.length > MAX_CYCLE_LABEL_LENGTH) {
+            throw IncomeDataIntegrityException(raw.id, "income_invalid_cycle_label")
+        }
+        val cycleStartLabel = (data["cycleStartLabel"] as? String)?.trim()
+            ?: throw IncomeDataIntegrityException(raw.id, "income_missing_cycle_start_label")
+        if (cycleStartLabel.length > MAX_CYCLE_START_LABEL_LENGTH) {
+            throw IncomeDataIntegrityException(raw.id, "income_invalid_cycle_start_label")
+        }
+        val source = when (val s = data["source"]) {
+            null -> null
+            is String -> {
+                val trimmed = s.trim()
+                if (trimmed.length > MAX_INCOME_SOURCE_LENGTH) {
+                    throw IncomeDataIntegrityException(raw.id, "income_invalid_source")
+                }
+                trimmed.takeIf { it.isNotEmpty() }
+            }
+            else -> throw IncomeDataIntegrityException(raw.id, "income_invalid_source_type")
+        }
+        val recordedNum = data["recordedAtMs"] as? Number
+            ?: throw IncomeDataIntegrityException(raw.id, "income_missing_recorded_at")
+        val recordedLong = when (recordedNum) {
+            is Long -> recordedNum
+            is Int -> recordedNum.toLong()
+            else -> throw IncomeDataIntegrityException(raw.id, "income_invalid_recorded_at_type")
+        }
+        if (recordedLong !in 1L..InvoiceV2Codec.MAX_INVOICE_DATE_MS) {
+            throw IncomeDataIntegrityException(raw.id, "income_recorded_at_out_of_bounds")
+        }
+        val createdAt = when (val v = data["createdAt"]) {
+            null -> null
+            is Timestamp -> v
+            else -> throw IncomeDataIntegrityException(raw.id, "income_invalid_created_at")
+        }
+        val updatedAt = when (val v = data["updatedAt"]) {
+            null -> null
+            is Timestamp -> v
+            else -> throw IncomeDataIntegrityException(raw.id, "income_invalid_updated_at")
+        }
+        return IncomeRecord(
+            id = raw.id,
+            userId = owner,
+            amount = InvoiceDraftLogic.minorUnitsToDouble(amountMinor),
+            periodType = period.wireValue,
+            cycleLabel = cycleLabel,
+            cycleStartLabel = cycleStartLabel,
+            source = source,
+            recordedAtMs = recordedLong,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> =
@@ -191,11 +302,13 @@ class FawateeriRepository internal constructor(
         var lastConfirmedProfile: UserProfile? = null
         var hasConfirmedOnce = false
         emitAll(
-            requireDb().collection("users").document(uid)
-                .snapshots(MetadataChanges.INCLUDE)
-                .map { snapshot ->
+            requireIncomeDataSource().observeUserProfile(uid)
+                .map { lookup ->
                     requireUserId(uid)
-                    val unconfirmed = snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()
+                    val doc = lookup.document
+                    val unconfirmed = lookup.isFromCache ||
+                        lookup.hasPendingWrites ||
+                        (doc != null && (doc.isFromCache || doc.hasPendingWrites))
                     if (unconfirmed) {
                         if (hasConfirmedOnce) {
                             ProfileObservation(
@@ -209,14 +322,7 @@ class FawateeriRepository internal constructor(
                             )
                         }
                     } else {
-                        val parsed = if (snapshot.exists()) {
-                            snapshot.toObject(
-                                UserProfile::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                            )
-                        } else {
-                            null
-                        }
+                        val parsed = doc?.let { decodeUserProfileStrict(it, uid) }
                         lastConfirmedProfile = parsed
                         hasConfirmedOnce = true
                         ProfileObservation(
@@ -309,12 +415,32 @@ class FawateeriRepository internal constructor(
                             isCurrentUser(uid)
                     }
 
-                    val assembled = hydratePreparedParents(
-                        uid = uid,
-                        prepared = prepared,
-                        semaphore = semaphore,
-                        isGenerationCurrent = isGenerationCurrent,
-                    )
+                    val assembled = try {
+                        hydratePreparedParents(
+                            uid = uid,
+                            prepared = prepared,
+                            semaphore = semaphore,
+                            isGenerationCurrent = isGenerationCurrent,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (isTransientSyncError(e) && lastServerVerified != null && isGenerationCurrent()) {
+                            handleStreamError(e, OperationType.LIST, path, uid)
+                            emit(
+                                InvoiceObservation(
+                                    invoices = lastServerVerified!!,
+                                    isServerConfirmed = false,
+                                    isStaleUpdating = true,
+                                    coverageComplete = false,
+                                    coverageState = StreamCoverageState.REFRESHING_STALE,
+                                    transientSyncWarning = TRANSIENT_SYNC_WARNING_MESSAGE,
+                                )
+                            )
+                            return@transformLatest
+                        }
+                        throw e
+                    }
 
                     // Re-verify session & generation identity before accepting or publishing result
                     requireUserId(uid)
@@ -335,6 +461,25 @@ class FawateeriRepository internal constructor(
                     throw error
                 }
         )
+    }
+
+    private fun isTransientSyncError(error: Throwable): Boolean {
+        if (error is InvoiceAuthoritativeReadException) return true
+        if (error is TransientSyncException) {
+            return !error.message.orEmpty().startsWith("hydration_revision_mismatch:")
+        }
+        val fsErr = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (fsErr != null) {
+            val codeName = runCatching { fsErr.code.name }.getOrNull()
+            return codeName == "UNAVAILABLE" ||
+                codeName == "DEADLINE_EXCEEDED" ||
+                codeName == "ABORTED" ||
+                codeName == "RESOURCE_EXHAUSTED" ||
+                codeName == "INTERNAL"
+        }
+        return false
     }
 
     private data class PreparedParentBatch(
@@ -401,11 +546,35 @@ class FawateeriRepository internal constructor(
         semaphore: Semaphore,
         isGenerationCurrent: () -> Boolean,
     ): List<Invoice> = coroutineScope {
-        val hydratedV2 = prepared.activeV2Parents.map { parent ->
-            async {
-                hydrateSingleV2Invoice(uid, parent, semaphore, isGenerationCurrent)
+        val activeParents = prepared.activeV2Parents
+        val hydratedV2: List<Invoice> = if (activeParents.isEmpty()) {
+            emptyList()
+        } else {
+            val results = arrayOfNulls<Invoice>(activeParents.size)
+            val nextIndex = AtomicInteger(0)
+            val workerCount = minOf(
+                maxConcurrentChildHydrations.coerceIn(1, MAX_ALLOWED_CONCURRENCY),
+                activeParents.size,
+            )
+            // Bounded worker pool (<= 4 coroutines) avoids allocating N eager coroutines on large histories (A15)
+            // while preserving exact fail-closed error and cancellation semantics.
+            val workers = List(workerCount) {
+                launch {
+                    while (true) {
+                        val idx = nextIndex.getAndIncrement()
+                        if (idx >= activeParents.size) break
+                        results[idx] = hydrateSingleV2Invoice(
+                            uid = uid,
+                            initialParent = activeParents[idx],
+                            semaphore = semaphore,
+                            isGenerationCurrent = isGenerationCurrent,
+                        )
+                    }
+                }
             }
-        }.awaitAll()
+            workers.forEach { it.join() }
+            results.map { it ?: throw TransientSyncException("incomplete_hydration_slot") }
+        }
 
         (hydratedV2 + prepared.legacyInvoices).sortedWith(
             compareByDescending<Invoice> { it.invoiceDateMs }.thenByDescending { it.id }
@@ -455,10 +624,7 @@ class FawateeriRepository internal constructor(
                 childSnap.hasPendingWrites ||
                 childSnap.documents.any { it.isFromCache || it.hasPendingWrites }
             ) {
-                throw InvoiceDataIntegrityException(
-                    currentParent.invoiceId,
-                    "child_snapshot_not_server_authoritative",
-                )
+                throw TransientSyncException("child_snapshot_not_server_authoritative:${currentParent.invoiceId}")
             }
 
             when (val assembled = InvoiceV2Codec.assembleV2Invoice(currentParent, childSnap.documents, uid)) {
@@ -488,21 +654,12 @@ class FawateeriRepository internal constructor(
                         requireUserId(uid)
                         if (!isGenerationCurrent()) throw CancellationException("Superseded hydration generation")
                         if (refreshedLookup.isFromCache || refreshedLookup.hasPendingWrites) {
-                            throw InvoiceDataIntegrityException(
-                                currentParent.invoiceId,
-                                "retry_parent_not_server_authoritative",
-                            )
+                            throw TransientSyncException("retry_parent_not_server_authoritative:${currentParent.invoiceId}")
                         }
                         val refreshedParentRaw = refreshedLookup.document
-                            ?: throw InvoiceDataIntegrityException(
-                                currentParent.invoiceId,
-                                "invoice_deleted_during_hydration",
-                            )
+                            ?: throw TransientSyncException("invoice_deleted_during_hydration:${currentParent.invoiceId}")
                         if (refreshedParentRaw.isFromCache || refreshedParentRaw.hasPendingWrites) {
-                            throw InvoiceDataIntegrityException(
-                                currentParent.invoiceId,
-                                "retry_parent_not_server_authoritative",
-                            )
+                            throw TransientSyncException("retry_parent_not_server_authoritative:${currentParent.invoiceId}")
                         }
                         parentDocsReadCount.incrementAndGet()
                         when (val reDecoded = InvoiceV2Codec.decodeParentDocument(
@@ -519,10 +676,7 @@ class FawateeriRepository internal constructor(
                                 }
                             }
                             is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
-                                throw InvoiceDataIntegrityException(
-                                    currentParent.invoiceId,
-                                    "invoice_deleted_during_hydration",
-                                )
+                                throw TransientSyncException("invoice_deleted_during_hydration:${currentParent.invoiceId}")
                             }
                             is InvoiceV2Codec.DecodedParent.Invalid -> {
                                 throw InvoiceDataIntegrityException(reDecoded.invoiceId, reDecoded.reason)
@@ -539,7 +693,7 @@ class FawateeriRepository internal constructor(
             }
         }
 
-        throw InvoiceDataIntegrityException(currentParent.invoiceId, lastMismatchReason)
+        throw TransientSyncException("hydration_revision_mismatch:${currentParent.invoiceId}:$lastMismatchReason")
     }
 
     private fun updatePeakConcurrency(current: Int) {
@@ -570,14 +724,12 @@ class FawateeriRepository internal constructor(
         val path = "users/$uid/incomes"
         var lastConfirmedIncomes: List<IncomeRecord>? = null
         emitAll(
-            requireDb().collection("users").document(uid).collection("incomes")
-                .orderBy("recordedAtMs", Query.Direction.ASCENDING)
-                .snapshots(MetadataChanges.INCLUDE)
+            requireIncomeDataSource().observeIncomes(uid)
                 .map { snapshot ->
                     requireUserId(uid)
-                    val unconfirmed = snapshot.metadata.isFromCache ||
-                        snapshot.metadata.hasPendingWrites() ||
-                        snapshot.documents.any { it.metadata.isFromCache || it.metadata.hasPendingWrites() }
+                    val unconfirmed = snapshot.isFromCache ||
+                        snapshot.hasPendingWrites ||
+                        snapshot.documents.any { it.isFromCache || it.hasPendingWrites }
                     if (unconfirmed) {
                         val prev = lastConfirmedIncomes
                         if (prev != null) {
@@ -592,10 +744,13 @@ class FawateeriRepository internal constructor(
                             )
                         }
                     } else {
-                        val list = snapshot.toObjects(
-                            IncomeRecord::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                        )
+                        val seenIds = HashSet<String>(snapshot.documents.size)
+                        val list = snapshot.documents.map { doc ->
+                            if (!seenIds.add(doc.id)) {
+                                throw IncomeDataIntegrityException(doc.id, "duplicate_income_doc_id")
+                            }
+                            decodeIncomeRecordStrict(doc, uid)
+                        }.sortedWith(compareBy<IncomeRecord> { it.recordedAtMs }.thenBy { it.id })
                         lastConfirmedIncomes = list
                         IncomeObservation(
                             incomes = list,
@@ -632,12 +787,10 @@ class FawateeriRepository internal constructor(
         val profilePath = "users/$userId"
         return try {
             val uid = requireUserId(userId)
-            val profileRef = requireDb().collection("users").document(uid)
-            val existingProfile = profileRef.get().await()
-            if (existingProfile.exists()) {
-                return Result.success(Unit)
+            // Atomic compare-and-set profile initialization: never overwrites a concurrent valid profile (A10).
+            requireIncomeDataSource().ensureProfileInitializedCas(uid) {
+                buildInitialProfilePayload(uid, CyclePeriod.MONTHLY)
             }
-            profileRef.set(buildInitialProfilePayload(uid)).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -652,10 +805,17 @@ class FawateeriRepository internal constructor(
         const val MAX_ALLOWED_CONCURRENCY = 4
         const val MAX_HYDRATION_RETRIES = 2
         const val DEFAULT_RETRY_DELAY_MS = 120L
+        const val MAX_CYCLE_LABEL_LENGTH = 40
+        const val MAX_CYCLE_START_LABEL_LENGTH = 60
+        const val MAX_INCOME_SOURCE_LENGTH = 120
+        const val TRANSIENT_SYNC_WARNING_MESSAGE = "تعذر إكمال المزامنة مؤقتاً • آخر بيانات مؤكدة"
 
-        fun buildInitialProfilePayload(uid: String): Map<String, Any> = mapOf(
+        fun buildInitialProfilePayload(
+            uid: String,
+            period: CyclePeriod = CyclePeriod.MONTHLY,
+        ): Map<String, Any> = mapOf(
             "userId" to uid,
-            "selectedPeriod" to CyclePeriod.MONTHLY.wireValue,
+            "selectedPeriod" to period.wireValue,
             "seededDefaults" to false,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -668,13 +828,11 @@ class FawateeriRepository internal constructor(
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
-            val ref = requireDb().collection("users").document(uid)
-            ref.update(
-                mapOf(
-                    "selectedPeriod" to period.wireValue,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+            requireIncomeDataSource().updateSelectedPeriodCas(
+                uid = uid,
+                period = period,
+                buildInitialProfile = { selected -> buildInitialProfilePayload(uid, selected) },
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -780,6 +938,7 @@ class FawateeriRepository internal constructor(
         currencyCode: InvoiceCurrencyCode = InvoiceCurrencyCode.TRY,
         customCurrencyLabel: String? = null,
         pendingInvoiceId: String? = null,
+        expectedSubmittedIntent: NormalizedInvoiceCreateIntent? = null,
     ): Result<String> {
         var docPath = "users/$userId/invoices"
         return try {
@@ -797,7 +956,8 @@ class FawateeriRepository internal constructor(
                 notes = notes,
             )
             val validatedLines = InvoiceV2Codec.validateLineItemsForV2Write(validated.lineItems)
-            val expectedIntent = normalizeCreateIntent(validated, validatedLines)
+            val currentDraftIntent = normalizeCreateIntent(validated, validatedLines)
+            val originalSubmittedIntent = expectedSubmittedIntent ?: currentDraftIntent
 
             val invoiceId = if (pendingInvoiceId != null) {
                 require(InvoiceV2Codec.isValidId(pendingInvoiceId)) { "Invalid pendingInvoiceId" }
@@ -809,7 +969,7 @@ class FawateeriRepository internal constructor(
             docPath = "users/$uid/invoices/$invoiceId"
 
             // Reconcile pending create identity strictly against authoritative server state
-            // before issuing a retry write to prevent duplicates or false success on altered intent.
+            // and immutable originalSubmittedIntent BEFORE issuing any retry write (A03).
             if (pendingInvoiceId != null) {
                 requireUserId(uid)
                 val parentLookup = invoiceDataSource.getInvoiceParentResult(uid, invoiceId, fromServer = true)
@@ -834,13 +994,15 @@ class FawateeriRepository internal constructor(
                         is InvoiceV2Codec.DecodedParent.V2DeletedTombstone,
                         is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
                             throw InvoiceConflictException(
-                                "تم حفظ فاتورة مسبقاً بنفس العملية وتغيّرت حالتها؛ افتح السجل المحفوظ أو ابدأ فاتورة جديدة."
+                                message = "تم حفظ فاتورة مسبقاً بنفس العملية وتغيّرت حالتها؛ افتح السجل المحفوظ أو ابدأ فاتورة جديدة.",
+                                existingInvoiceId = null,
                             )
                         }
                         is InvoiceV2Codec.DecodedParent.V2Active -> {
                             if (decoded.userId != uid || decoded.invoiceId != invoiceId || decoded.revision != 1) {
                                 throw InvoiceConflictException(
-                                    "تم حفظ فاتورة مسبقاً بنفس العملية وتغيّر إصدارها؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة."
+                                    message = "تم حفظ فاتورة مسبقاً بنفس العملية وتغيّر إصدارها؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة.",
+                                    existingInvoiceId = if (decoded.userId == uid) invoiceId else null,
                                 )
                             }
                             val existingRows = invoiceDataSource.getInvoiceLineItems(uid, invoiceId, fromServer = true)
@@ -866,19 +1028,28 @@ class FawateeriRepository internal constructor(
                                 is InvoiceV2Codec.AssembleV2Result.Success -> {
                                     val persistedIntent = buildPersistedCreateIntent(decoded, asm.invoice)
                                         ?: throw InvoiceDataIntegrityException(invoiceId, "incomplete_persisted_intent")
-                                    if (decoded.itemCount == expectedIntent.lineItems.size &&
-                                        persistedIntent == expectedIntent
+                                    if (decoded.itemCount == originalSubmittedIntent.lineItems.size &&
+                                        persistedIntent == originalSubmittedIntent &&
+                                        persistedIntent == currentDraftIntent
                                     ) {
                                         requireUserId(uid)
                                         return Result.success(invoiceId)
                                     }
                                     throw InvoiceConflictException(
-                                        "تم حفظ الفاتورة مسبقاً ببيانات مختلفة عن المسودة الحالية؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة."
+                                        message = "تم حفظ الفاتورة مسبقاً ببيانات مختلفة عن المسودة الحالية؛ افتح الفاتورة المحفوظة لتعديلها أو ابدأ فاتورة جديدة.",
+                                        existingInvoiceId = invoiceId,
                                     )
                                 }
                             }
                         }
                     }
+                } else if (expectedSubmittedIntent != null && currentDraftIntent != expectedSubmittedIntent) {
+                    // Authoritatively absent on server, but user modified the draft relative to the
+                    // original immutable pending intent: refuse to silently overwrite old operation identity.
+                    throw InvoiceConflictException(
+                        message = "تغيّرت المسودة عن العملية المعلّقة السابقة ولم تُحفظ بعد؛ استعد البيانات الأصلية أو ابدأ فاتورة جديدة.",
+                        existingInvoiceId = null,
+                    )
                 }
             }
 
@@ -1243,8 +1414,32 @@ class FawateeriRepository internal constructor(
                             throw InvoiceConflictException("تغيّرت الفاتورة السابقة قبل الحذف")
                         }
                     }
+                    val expectedFingerprint = editBase?.legacyFingerprint
+                        ?: decoded.invoice.legacyFingerprint
+                        ?: throw InvoiceConflictException("تعذر التحقق من بصمة الفاتورة السابقة قبل الحذف")
                     requireUserId(uid)
-                    invoiceDataSource.deleteLegacyParent(uid, invoiceId)
+                    // Atomic CAS transaction verifying owner, Legacy V1 format, and exact fingerprint before physical delete (A08).
+                    invoiceDataSource.deleteLegacyParentCas(uid, invoiceId) { currentServerParent ->
+                        val raw = currentServerParent
+                            ?: throw InvoiceConflictException("الفاتورة غير موجودة أو تم حذفها مسبقاً")
+                        if (raw.isFromCache || raw.hasPendingWrites) {
+                            throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة الفاتورة على الخادم قبل الحذف")
+                        }
+                        when (val txDecoded = InvoiceV2Codec.decodeParentDocument(raw.id, raw.data, uid)) {
+                            is InvoiceV2Codec.DecodedParent.LegacyV1 -> {
+                                if (txDecoded.invoice.legacyFingerprint != expectedFingerprint) {
+                                    throw InvoiceConflictException("تغيّرت الفاتورة السابقة قبل الحذف")
+                                }
+                            }
+                            is InvoiceV2Codec.DecodedParent.V2Active,
+                            is InvoiceV2Codec.DecodedParent.V2DeletedTombstone -> {
+                                throw InvoiceConflictException("تغيّر تنسيق الفاتورة أو تم تحديثها قبل الحذف")
+                            }
+                            is InvoiceV2Codec.DecodedParent.Invalid -> {
+                                throw InvoiceDataIntegrityException(txDecoded.invoiceId, txDecoded.reason)
+                            }
+                        }
+                    }
                     recordBatchMetrics(writes = 0L, deletes = 1L)
                     requireUserId(uid)
                     evictOtherRevisions(uid, invoiceId, keepRevision = null)
@@ -1273,7 +1468,75 @@ class FawateeriRepository internal constructor(
         batchDeletesCount.addAndGet(deletes)
     }
 
-    suspend fun addIncome(
+    internal fun normalizeIncomeCreateIntent(
+        amount: Double,
+        periodType: CyclePeriod,
+        cycleLabel: String,
+        cycleStartLabel: String,
+        source: String?,
+        recordedAtMs: Long,
+    ): NormalizedIncomeCreateIntent {
+        val amountMinor = InvoiceDraftLogic.doubleToExactMinorUnitsStrict(amount)
+            ?: throw IllegalArgumentException("Income amount must be finite with at most 2 decimal places")
+        require(amountMinor in 1L..InvoiceV2Codec.MAX_AMOUNT_MINOR) { "Income amount out of bounds" }
+        val cleanLabel = cycleLabel.trim()
+        require(cleanLabel.isNotEmpty() && cleanLabel.length <= MAX_CYCLE_LABEL_LENGTH) {
+            "Cycle label invalid"
+        }
+        val cleanStartLabel = cycleStartLabel.trim()
+        require(cleanStartLabel.length <= MAX_CYCLE_START_LABEL_LENGTH) {
+            "Cycle start label invalid"
+        }
+        val cleanSource = source?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanSource != null) {
+            require(cleanSource.length <= MAX_INCOME_SOURCE_LENGTH) { "Income source invalid" }
+        }
+        require(recordedAtMs in 1L..InvoiceV2Codec.MAX_INVOICE_DATE_MS) {
+            "Income recordedAtMs out of bounds"
+        }
+        return NormalizedIncomeCreateIntent(
+            amountMinor = amountMinor,
+            periodType = periodType,
+            cycleLabel = cleanLabel,
+            cycleStartLabel = cleanStartLabel,
+            source = cleanSource,
+            recordedAtMs = recordedAtMs,
+        )
+    }
+
+    private fun buildPersistedIncomeIntent(record: IncomeRecord): NormalizedIncomeCreateIntent? {
+        val amountMinor = InvoiceDraftLogic.doubleToExactMinorUnitsStrict(record.amount) ?: return null
+        val period = CyclePeriod.fromWireStrict(record.periodType) ?: return null
+        return NormalizedIncomeCreateIntent(
+            amountMinor = amountMinor,
+            periodType = period,
+            cycleLabel = record.cycleLabel.trim(),
+            cycleStartLabel = record.cycleStartLabel.trim(),
+            source = record.source?.trim()?.takeIf { it.isNotEmpty() },
+            recordedAtMs = record.recordedAtMs,
+        )
+    }
+
+    private fun encodeIncomePayload(
+        uid: String,
+        intent: NormalizedIncomeCreateIntent,
+    ): Map<String, Any> {
+        val rawPayload = mutableMapOf<String, Any?>(
+            "userId" to uid,
+            "amount" to InvoiceDraftLogic.minorUnitsToDouble(intent.amountMinor),
+            "periodType" to intent.periodType.wireValue,
+            "cycleLabel" to intent.cycleLabel,
+            "cycleStartLabel" to intent.cycleStartLabel,
+            "source" to intent.source,
+            "recordedAtMs" to intent.recordedAtMs,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return rawPayload.filterValues { it != null } as Map<String, Any>
+    }
+
+    suspend fun addIncomeWithPeriod(
         userId: String,
         amount: Double,
         periodType: CyclePeriod,
@@ -1281,32 +1544,116 @@ class FawateeriRepository internal constructor(
         cycleStartLabel: String,
         source: String?,
         recordedAtMs: Long = System.currentTimeMillis(),
-    ): Result<Unit> {
+        pendingIncomeId: String? = null,
+        expectedSubmittedIntent: NormalizedIncomeCreateIntent? = null,
+    ): Result<IncomeSaveOutcome> {
         var docPath = "users/$userId/incomes"
         return try {
             val uid = requireUserId(userId)
-            require(amount > 0.0 && amount <= 100_000_000.0) { "Income amount out of bounds" }
-            val cleanLabel = cycleLabel.trim().take(40)
-            require(cleanLabel.isNotEmpty()) { "Cycle label cannot be empty" }
-
-            val docRef = requireDb().collection("users").document(uid).collection("incomes").document()
-            docPath = docRef.path
-
-            val rawPayload = mutableMapOf<String, Any?>(
-                "userId" to uid,
-                "amount" to amount,
-                "periodType" to periodType.wireValue,
-                "cycleLabel" to cleanLabel,
-                "cycleStartLabel" to cycleStartLabel.trim().take(60),
-                "source" to source?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
-                "recordedAtMs" to recordedAtMs,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp(),
+            val currentIntent = normalizeIncomeCreateIntent(
+                amount = amount,
+                periodType = periodType,
+                cycleLabel = cycleLabel,
+                cycleStartLabel = cycleStartLabel,
+                source = source,
+                recordedAtMs = recordedAtMs,
             )
-            @Suppress("UNCHECKED_CAST")
-            val filteredPayload = rawPayload.filterValues { it != null } as Map<String, Any>
-            docRef.set(filteredPayload).await()
-            Result.success(Unit)
+            val originalIntent = expectedSubmittedIntent ?: currentIntent
+            val dataSource = requireIncomeDataSource()
+
+            val incomeId = if (pendingIncomeId != null) {
+                require(InvoiceV2Codec.isValidId(pendingIncomeId)) { "Invalid pendingIncomeId" }
+                pendingIncomeId
+            } else {
+                dataSource.generateIncomeId(uid)
+            }
+            require(InvoiceV2Codec.isValidId(incomeId)) { "Generated income ID invalid" }
+            docPath = "users/$uid/incomes/$incomeId"
+
+            if (pendingIncomeId != null) {
+                requireUserId(uid)
+                val lookup = dataSource.getIncomeResult(uid, incomeId, fromServer = true)
+                requireUserId(uid)
+                if (lookup.isFromCache || lookup.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException(
+                        "تعذر التحقق من حالة حفظ سجل الدخل على الخادم؛ تحقق من الاتصال وحاول مرة أخرى."
+                    )
+                }
+                val existingDoc = lookup.document
+                if (existingDoc != null) {
+                    if (existingDoc.isFromCache || existingDoc.hasPendingWrites) {
+                        throw InvoiceAuthoritativeReadException(
+                            "تعذر التحقق من حالة حفظ سجل الدخل على الخادم؛ تحقق من الاتصال وحاول مرة أخرى."
+                        )
+                    }
+                    val decodedExisting = decodeIncomeRecordStrict(existingDoc, uid)
+                    val persistedIntent = buildPersistedIncomeIntent(decodedExisting)
+                        ?: throw IncomeDataIntegrityException(incomeId, "incomplete_persisted_income")
+                    if (persistedIntent == originalIntent && persistedIntent == currentIntent) {
+                        // Income already committed on server; only reconcile selectedPeriod preference
+                        // without writing a duplicate income record (A04).
+                        val prefRes = updateSelectedPeriod(uid, originalIntent.periodType)
+                        requireUserId(uid)
+                        return if (prefRes.isSuccess) {
+                            Result.success(IncomeSaveOutcome.FullSuccess(incomeId))
+                        } else {
+                            Result.success(
+                                IncomeSaveOutcome.IncomeSavedPeriodUpdateFailed(
+                                    incomeId = incomeId,
+                                    periodType = originalIntent.periodType,
+                                    cause = prefRes.exceptionOrNull(),
+                                )
+                            )
+                        }
+                    }
+                    throw InvoiceConflictException(
+                        "تم حفظ سجل دخل مسبقاً بنفس العملية ببيانات مختلفة؛ ابدأ عملية جديدة."
+                    )
+                } else if (expectedSubmittedIntent != null && currentIntent != expectedSubmittedIntent) {
+                    throw InvoiceConflictException(
+                        "تغيّرت بيانات الدخل عن العملية المعلّقة السابقة؛ استعد البيانات الأصلية أو ابدأ عملية جديدة."
+                    )
+                }
+            }
+
+            val payload = encodeIncomePayload(uid, originalIntent)
+            requireUserId(uid)
+            try {
+                dataSource.commitIncomeAndPeriodAtomic(
+                    uid = uid,
+                    incomeId = incomeId,
+                    incomePayload = payload,
+                    period = originalIntent.periodType,
+                    buildInitialProfile = { p -> buildInitialProfilePayload(uid, p) },
+                    verifyBeforeCommit = { existingInTx ->
+                        if (existingInTx == null) {
+                            true
+                        } else {
+                            val decoded = decodeIncomeRecordStrict(existingInTx, uid)
+                            val persisted = buildPersistedIncomeIntent(decoded)
+                                ?: throw IncomeDataIntegrityException(incomeId, "incomplete_persisted_income")
+                            if (persisted == originalIntent && persisted == currentIntent) {
+                                false
+                            } else {
+                                throw InvoiceConflictException(
+                                    "تم حفظ سجل دخل مسبقاً بنفس العملية ببيانات مختلفة؛ ابدأ عملية جديدة."
+                                )
+                            }
+                        }
+                    },
+                )
+            } catch (prefErr: IncomePreferenceUpdateException) {
+                requireUserId(uid)
+                return Result.success(
+                    IncomeSaveOutcome.IncomeSavedPeriodUpdateFailed(
+                        incomeId = prefErr.incomeId,
+                        periodType = prefErr.periodType,
+                        cause = prefErr.cause,
+                    )
+                )
+            }
+            requireUserId(uid)
+            Result.success(IncomeSaveOutcome.FullSuccess(incomeId))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1315,15 +1662,61 @@ class FawateeriRepository internal constructor(
         }
     }
 
-    suspend fun deleteIncome(userId: String, incomeId: String): Result<Unit> {
-        var docPath = "users/$userId/incomes/$incomeId"
+    suspend fun addIncome(
+        userId: String,
+        amount: Double,
+        periodType: CyclePeriod,
+        cycleLabel: String,
+        cycleStartLabel: String,
+        source: String?,
+        recordedAtMs: Long = System.currentTimeMillis(),
+        pendingIncomeId: String? = null,
+        expectedSubmittedIntent: NormalizedIncomeCreateIntent? = null,
+    ): Result<Unit> = addIncomeWithPeriod(
+        userId = userId,
+        amount = amount,
+        periodType = periodType,
+        cycleLabel = cycleLabel,
+        cycleStartLabel = cycleStartLabel,
+        source = source,
+        recordedAtMs = recordedAtMs,
+        pendingIncomeId = pendingIncomeId,
+        expectedSubmittedIntent = expectedSubmittedIntent,
+    ).map { }
+
+    suspend fun deleteIncome(
+        userId: String,
+        incomeId: String,
+        expectedTarget: IncomeDeleteTarget? = null,
+    ): Result<Unit> {
+        val docPath = "users/$userId/incomes/$incomeId"
         return try {
             val uid = requireUserId(userId)
-            require(incomeId.isNotBlank()) { "Income ID cannot be blank" }
-            val docRef = requireDb().collection("users").document(uid)
-                .collection("incomes").document(incomeId)
-            docPath = docRef.path
-            docRef.delete().await()
+            require(incomeId.isNotBlank() && InvoiceV2Codec.isValidId(incomeId)) {
+                "Income ID invalid"
+            }
+            if (expectedTarget != null) {
+                require(expectedTarget.incomeId == incomeId) { "expectedTarget incomeId mismatch" }
+            }
+            requireIncomeDataSource().deleteIncomeCas(uid, incomeId) { currentRaw ->
+                val raw = currentRaw
+                    ?: throw InvoiceConflictException("سجل الدخل غير موجود أو تم حذفه مسبقاً")
+                if (raw.isFromCache || raw.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException("تعذر التحقق من سجل الدخل على الخادم قبل الحذف")
+                }
+                val decoded = decodeIncomeRecordStrict(raw, uid)
+                if (expectedTarget != null) {
+                    val currentMinor = InvoiceDraftLogic.doubleToExactMinorUnitsStrict(decoded.amount)
+                    if (currentMinor != expectedTarget.amountMinor ||
+                        decoded.parsedPeriod() != expectedTarget.periodType ||
+                        decoded.recordedAtMs != expectedTarget.recordedAtMs ||
+                        decoded.cycleLabel.trim() != expectedTarget.cycleLabel.trim()
+                    ) {
+                        throw InvoiceConflictException("تغيّر سجل الدخل من جلسة أخرى قبل الحذف")
+                    }
+                }
+            }
+            requireUserId(uid)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -78,9 +78,12 @@
     <string name="editor_notes_label">ملاحظات إضافية</string>
     <string name="editor_notes_placeholder">أضف ملاحظة اختيارية...</string>
     <string name="editor_attach_receipt">إرفاق صورة الفاتورة</string>
-    <string name="editor_attach_receipt_subtitle">اختياري للتوثيق فقط</string>
+    <string name="editor_attach_receipt_subtitle">تُحفظ محلياً على هذا الجهاز فقط</string>
     <string name="editor_change_receipt">تغيير صورة الفاتورة</string>
     <string name="editor_remove_receipt">إزالة الصورة</string>
+    <string name="editor_receipt_unavailable_local">صورة الفاتورة محفوظة محلياً وليست متوفرة على هذا الجهاز.</string>
+    <string name="editor_receipt_unavailable_legacy">تعذر عرض الصورة السابقة لعدم توفر صلاحية الوصول على هذا الجهاز.</string>
+    <string name="editor_receipt_unavailable_invalid">مرجع الصورة غير صالح ولا يمكن عرضه.</string>
     <string name="editor_total_label">إجمالي الفاتورة</string>
     <string name="editor_more">المزيد</string>
     <string name="editor_hide">إخفاء</string>
@@ -110,6 +113,13 @@
     <string name="income_source_placeholder">مثال: راتب شهري، عمل حر</string>
     <string name="income_save">تأكيد وبدء الدورة</string>
     <string name="income_recent_records">سجلات الدخل المسجلة</string>
+    <string name="income_delete_title">حذف سجل الدخل</string>
+    <string name="income_delete_confirm_body">هل أنت متأكد من حذف سجل الدخل "%1$s" بقيمة ₺%2$s؟</string>
+    <string name="income_delete_action">حذف السجل</string>
+    <string name="income_retry_period_action">تحديث الدورة فقط</string>
+    <string name="income_start_new_action">بدء عملية جديدة</string>
+    <string name="conflict_open_saved_invoice">فتح المحفوظة</string>
+    <string name="conflict_start_new_invoice">فاتورة جديدة</string>
     <string name="close_cd">إغلاق</string>
 
     <!-- Analytics -->

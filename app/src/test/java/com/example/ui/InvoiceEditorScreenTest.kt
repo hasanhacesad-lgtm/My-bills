@@ -482,4 +482,67 @@ class InvoiceEditorScreenTest {
         composeRule.waitForIdle()
         assertEquals(2, saveCount)
     }
+
+    @Test
+    fun hAuditInflightInputLockAndReceiptUnavailableNotice() {
+        var isSavingState by mutableStateOf(false)
+        var backClicks = 0
+        val legacyInvoice = Invoice(
+            id = "inv_receipt_unavail",
+            title = "فاتورة بإيصال مفقود",
+            amount = 10.50,
+            amountMinor = 1_050L,
+            categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+            hasReceiptPhoto = true,
+            receiptPhotoUri = "content://media/picker/revoked_999",
+            invoiceDateMs = 1_736_000_000_000L,
+            currencyCode = InvoiceCurrencyCode.TRY.wireValue,
+            lineItems = listOf(
+                InvoiceLineItem(
+                    name = "منتج",
+                    price = 10.50,
+                    category = InvoiceCategory.GROCERIES.wireValue,
+                    quantity = 1,
+                    unitPrice = 10.50,
+                    slot = 0,
+                    unitPriceMinor = 1_050L,
+                    lineTotalMinor = 1_050L,
+                )
+            ),
+            storageFormat = InvoiceStorageFormat.V2_SUBCOLLECTION,
+            schemaVersion = 2,
+            revision = 1,
+            itemCount = 1,
+        )
+
+        composeRule.setContent {
+            FawateeriTheme {
+                InvoiceEditorScreen(
+                    editingInvoice = legacyInvoice,
+                    isSaving = isSavingState,
+                    onBack = { backClicks++ },
+                    onSave = { _, _ -> },
+                    onDelete = {},
+                    currentUid = "alice_ui",
+                    editorSessionKey = "edit_receipt_unavail",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // A07: Local-only disclosure + truthful unavailable notice for unreadable legacy content:// URI
+        composeRule.onNodeWithTag("attach_receipt_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("receipt_local_only_subtitle", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("receipt_unavailable_notice").performScrollTo().assertIsDisplayed()
+
+        // A02: While saving, Back stays enabled and mutable add-row button is locked (does not add rows)
+        composeRule.runOnIdle { isSavingState = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("add_product_row_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("product_row_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("editor_back_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, backClicks)
+    }
 }

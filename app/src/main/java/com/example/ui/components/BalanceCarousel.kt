@@ -217,7 +217,7 @@ private fun CurrentBalanceCard(
                 if (data.hasActiveCycle) {
                     LtrCurrencyValue(
                         symbol = "\u20BA",
-                        value = FawateeriFormatters.formatWholeMinor(data.remainingBalanceMinor),
+                        value = FawateeriFormatters.formatExactMinor(data.remainingBalanceMinor),
                         symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         symbolColor = extras.muted,
                         valueStyle = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
@@ -278,7 +278,7 @@ private fun CurrentBalanceCard(
                     if (data.hasActiveCycle) {
                         LtrCurrencyValue(
                             symbol = "\u20BA",
-                            value = FawateeriFormatters.formatWholeMinor(data.cycleIncomeMinor),
+                            value = FawateeriFormatters.formatExactMinor(data.cycleIncomeMinor),
                             symbolStyle = MaterialTheme.typography.bodySmall,
                             symbolColor = extras.muted,
                             valueStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
@@ -306,7 +306,7 @@ private fun CurrentBalanceCard(
                     )
                     LtrCurrencyValue(
                         symbol = "\u20BA",
-                        value = FawateeriFormatters.formatWholeMinor(data.cycleExpensesMinor),
+                        value = FawateeriFormatters.formatExactMinor(data.cycleExpensesMinor),
                         symbolStyle = MaterialTheme.typography.bodySmall,
                         symbolColor = extras.muted,
                         valueStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
@@ -384,7 +384,7 @@ fun SpendingMetricColumn(
         )
         LtrCurrencyValue(
             symbol = "\u20BA",
-            value = FawateeriFormatters.formatWholeMinor(amountMinor),
+            value = FawateeriFormatters.formatExactMinor(amountMinor),
             symbolStyle = MaterialTheme.typography.bodySmall,
             symbolColor = extras.muted,
             valueStyle = MaterialTheme.typography.labelLarge.copy(
@@ -489,7 +489,7 @@ private fun IncomeHistoryCard(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         LtrCurrencyValue(
                             symbol = "\u20BA",
-                            value = FawateeriFormatters.formatWholeMinor(history.currentIncomeMinor),
+                            value = FawateeriFormatters.formatExactMinor(history.currentIncomeMinor),
                             symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             symbolColor = extras.muted,
                             valueStyle = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
@@ -501,7 +501,7 @@ private fun IncomeHistoryCard(
                                 if (history.previousIncomeMinor != null && history.previousIncomeMinor > 0L) {
                                     stringResource(
                                         R.string.previous_cycle_prefix,
-                                        FawateeriFormatters.formatWholeMinor(history.previousIncomeMinor),
+                                        FawateeriFormatters.formatExactMinor(history.previousIncomeMinor),
                                     )
                                 } else {
                                     stringResource(R.string.previous_cycle_empty)
@@ -677,11 +677,15 @@ private fun IncomeTrendLineChart(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val chartSummary = points.joinToString("، ") { pt ->
+            "${pt.label}: \u20BA${FawateeriFormatters.formatExactMinor(pt.amountMinor)}"
+        }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(94.dp),
+                    .height(94.dp)
+                    .semantics { contentDescription = chartSummary },
             ) {
                 val w = size.width
                 val h = size.height
@@ -765,7 +769,7 @@ private fun IncomeTrendLineChart(
                         style = Stroke(width = 1.5.dp.toPx()),
                     )
 
-                    val labelStr = FawateeriFormatters.formatWholeMinor(point.amountMinor)
+                    val labelStr = FawateeriFormatters.formatExactMinor(point.amountMinor)
                     val measured = textMeasurer.measure(
                         text = labelStr,
                         style = TextStyle(

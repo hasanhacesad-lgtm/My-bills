@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import com.example.data.CyclePeriod
 import com.example.data.DashboardProjection
+import com.example.data.IncomeDeleteTarget
 import com.example.data.IncomeRecord
 import com.example.data.Invoice
 import com.example.data.InvoiceCategory
@@ -254,5 +256,97 @@ class FawateeriHomeScreenTest {
         assertEquals(15_000.0, savedAmount ?: -1.0, 0.0001)
         assertEquals(CyclePeriod.WEEKLY, savedPeriod)
         assertTrue(!savedLabel.isNullOrBlank())
+    }
+
+    @Test
+    fun hAuditIncomeDeleteDialogAndExactDecimalHomeCards() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val now = utcTime(2026, Calendar.MARCH, 15, 14)
+        val income = IncomeRecord(
+            id = "inc_exact",
+            amount = 100.00,
+            periodType = CyclePeriod.MONTHLY.wireValue,
+            cycleLabel = "مارس",
+            cycleStartLabel = "1 مارس",
+            recordedAtMs = utcTime(2026, Calendar.MARCH, 1, 9),
+        )
+        // Spending 100.40 against 100.00 income -> exact negative balance -0.40 with ALL 6 categories!
+        val invoice = Invoice(
+            id = "inv_six_cats",
+            title = "فاتورة شاملة طويلة جداً للتحقق من العرض الضيق",
+            amount = 100.40,
+            amountMinor = 10_040L,
+            categories = InvoiceCategory.entries.map { it.wireValue },
+            hasReceiptPhoto = true,
+            invoiceDateMs = utcTime(2026, Calendar.MARCH, 15, 10),
+            currencyCode = "TRY",
+        )
+        val projected = DashboardProjection.project(
+            invoices = listOf(invoice),
+            incomes = listOf(income),
+            period = CyclePeriod.MONTHLY,
+            query = "",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = now,
+            timeZone = tz,
+        )
+
+        var showIncomeEntry by mutableStateOf(false)
+        var confirmedTarget: IncomeDeleteTarget? = null
+
+        composeRule.setContent {
+            FawateeriTheme {
+                if (!showIncomeEntry) {
+                    HomeScreen(
+                        data = projected,
+                        userEmail = "owner@example.com",
+                        onSearchQueryChanged = {},
+                        onPeriodSelected = {},
+                        onSortOrderChanged = {},
+                        onInvoiceClick = {},
+                        onAddIncomeClick = {},
+                        onSignOutClick = {},
+                    )
+                } else {
+                    IncomeEntryScreen(
+                        initialPeriod = CyclePeriod.MONTHLY,
+                        todayExpensesMinor = 10_040L,
+                        weekExpensesMinor = 10_040L,
+                        monthExpensesMinor = 10_040L,
+                        recentIncomes = listOf(income),
+                        isSaving = false,
+                        onBack = {},
+                        onSaveIncome = { _, _, _, _, _ -> },
+                        onDeleteIncome = {},
+                        onDeleteIncomeTarget = { confirmedTarget = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // A06: Exact signed fractional balance -0.40 and invoice amount 100.40 displayed without rounding
+        composeRule.onNodeWithTag("hero_remaining_balance").assertIsDisplayed()
+        composeRule.onNodeWithText("-0.40", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("home_invoice_list").performScrollToKey("inv_six_cats")
+        composeRule.onNodeWithTag("invoice_card_inv_six_cats").assertIsDisplayed()
+        composeRule.onAllNodesWithText("100.40", substring = true).onFirst().assertIsDisplayed()
+
+        // A05: Arabic delete confirmation dialog on IncomeEntryScreen: Cancel -> no delete, Confirm -> exact target
+        composeRule.runOnIdle { showIncomeEntry = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("delete_income_inc_exact").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("income_delete_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("income_cancel_delete_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(null, confirmedTarget)
+
+        composeRule.onNodeWithTag("delete_income_inc_exact").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("income_confirm_delete_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("inc_exact", confirmedTarget?.incomeId)
+        assertEquals(10_000L, confirmedTarget?.amountMinor)
     }
 }

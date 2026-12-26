@@ -20,7 +20,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.LayoutDirection
+import com.example.AuthIdentity
 import com.example.FawateeriAuthenticatedShellContent
+import com.example.FawateeriSessionRoot
+import kotlinx.coroutines.flow.MutableSharedFlow
 import com.example.data.CyclePeriod
 import com.example.data.DashboardProjection
 import com.example.data.FawateeriFormatters
@@ -455,5 +458,98 @@ class AuthenticatedShellStateTest {
         composeRule.runOnIdle { capturedOldSessionComplete?.invoke() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("row_name_0").assertIsDisplayed().assertTextContains("مسودة بوب")
+    }
+
+    @Test
+    fun hAuditRealSessionRootRapidReloginAndConflictActions() {
+        val authFlow = MutableSharedFlow<AuthIdentity?>(extraBufferCapacity = 8)
+        val alice = AuthIdentity(uid = "alice_real", email = "alice@example.com")
+        val observedSessionKeys = mutableListOf<String>()
+        var openSavedClicks = 0
+        var startNewClicks = 0
+        var conflictState by mutableStateOf<PendingCreateConflictUiState?>(
+            PendingCreateConflictUiState(
+                message = "تم حفظ فاتورة مسبقاً ببيانات مختلفة.",
+                confirmedExistingInvoiceId = "inv_shell_1",
+            )
+        )
+        val sampleInv = buildSampleInvoice(id = "inv_shell_1")
+
+        composeRule.setContent {
+            FawateeriTheme {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    FawateeriSessionRoot(
+                        authIdentityFlow = authFlow,
+                        initialIdentity = alice,
+                        unauthenticatedContent = {},
+                        authenticatedContent = { sessionKey, identity ->
+                            if (observedSessionKeys.lastOrNull() != sessionKey) {
+                                observedSessionKeys.add(sessionKey)
+                            }
+                            val snackbar = remember(sessionKey) { SnackbarHostState() }
+                            FawateeriAuthenticatedShellContent(
+                                sessionKey = sessionKey,
+                                userEmail = identity.email,
+                                uiState = FawateeriUiState.Success(
+                                    data = buildDashboard(listOf(sampleInv)),
+                                    isStaleUpdating = false,
+                                ),
+                                isSaving = false,
+                                pendingCreateConflict = conflictState?.message,
+                                pendingCreateConflictState = conflictState,
+                                snackbarHostState = snackbar,
+                                onRetry = {},
+                                onSignOut = {},
+                                onSearchQueryChanged = {},
+                                onPeriodSelected = {},
+                                onSortOrderChanged = {},
+                                onBeginNewInvoiceSession = {},
+                                onClearPendingCreateSession = {},
+                                onResolvePendingCreateConflict = {
+                                    startNewClicks++
+                                    conflictState = null
+                                },
+                                onOpenConflictedSavedInvoice = {
+                                    openSavedClicks++
+                                    conflictState = null
+                                },
+                                onSaveInvoice = { _, _, _, _ -> },
+                                onDeleteInvoice = { _, _, _ -> },
+                                onSaveIncome = { _, _, _, _, _, _ -> },
+                                onDeleteIncome = {},
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val firstKey = observedSessionKeys.first()
+        assertTrue(firstKey.startsWith("alice_real_"))
+
+        // Open New Invoice -> verify dual-action A03 conflict banner exposes Open Saved + Start New
+        composeRule.onNodeWithTag("nav_add_invoice_fab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pending_create_conflict_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_saved_conflict_invoice_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, openSavedClicks)
+
+        // Enter private Alice draft, then emit rapid same-UID A -> null -> A transition!
+        composeRule.onNodeWithTag("row_name_0").performTextInput("بيانات خاصة")
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            authFlow.tryEmit(null)
+            authFlow.tryEmit(alice)
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Same-UID rapid relogin must allocate a strictly new sessionKey (observed=$observedSessionKeys)",
+            observedSessionKeys.size >= 2 && observedSessionKeys.last() != firstKey,
+        )
+        composeRule.onNodeWithText("بيانات خاصة").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_invoice_list").assertIsDisplayed()
+        assertEquals(0, startNewClicks)
     }
 }

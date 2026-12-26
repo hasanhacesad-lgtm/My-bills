@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -66,6 +66,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.CustomCurrencyResult
 import com.example.data.DraftCategoryAnalysis
@@ -84,7 +87,9 @@ import com.example.data.InvoiceCategory
 import com.example.data.InvoiceCurrencyCode
 import com.example.data.InvoiceDraftLogic
 import com.example.data.InvoiceEditBase
+import com.example.data.ReceiptAttachmentStore
 import com.example.data.ValidatedInvoiceSnapshot
+import com.example.ui.InvoiceEditorDraftState
 import com.example.ui.components.CircularHeaderIconButton
 import com.example.ui.components.LtrCurrencyValue
 import com.example.ui.components.StitchIcons
@@ -145,59 +150,106 @@ fun InvoiceEditorScreen(
     modifier: Modifier = Modifier,
     capturedEditBase: InvoiceEditBase? = null,
     editorSessionKey: String? = null,
+    externalDraft: InvoiceEditorDraftState? = null,
+    onDraftChanged: (((InvoiceEditorDraftState) -> InvoiceEditorDraftState) -> Unit)? = null,
+    currentUid: String? = null,
+    currentTimeMsProvider: () -> Long = { System.currentTimeMillis() },
+    onStageReceiptPhoto: ((Uri) -> Result<String>)? = null,
+    onDiscardStagedReceipt: ((String) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
     val extras = FawateeriThemeExtras.colors
+    val useExternalDraft = externalDraft != null && onDraftChanged != null
+
     // Latch initial opened invoice and edit provenance once per editor session so background
     // stream updates or remote deletion never discard dirty edits or flip Edit into Create.
-    val latchedSessionInvoice = remember(editorSessionKey) { editingInvoice }
-    val latchedEditBase = remember(editorSessionKey) {
-        capturedEditBase ?: latchedSessionInvoice?.toEditBase()
+    val latchedSessionInvoice = remember(editorSessionKey, externalDraft?.editorRouteId) {
+        externalDraft?.initialInvoice ?: editingInvoice
     }
-    val latchedInvoiceId = latchedEditBase?.invoiceId ?: latchedSessionInvoice?.id
+    val latchedEditBase = remember(editorSessionKey, externalDraft?.editorRouteId) {
+        externalDraft?.editBase ?: capturedEditBase ?: latchedSessionInvoice?.toEditBase()
+    }
+    val latchedInvoiceId = externalDraft?.editingInvoiceId ?: latchedEditBase?.invoiceId ?: latchedSessionInvoice?.id
     val isEditingExisting = latchedInvoiceId != null
-    val editorKey = editorSessionKey ?: latchedInvoiceId ?: "new_invoice"
+    val editorKey = externalDraft?.editorRouteId ?: editorSessionKey ?: latchedInvoiceId ?: "new_invoice"
     val initialDraft = remember(editorKey) {
         InvoiceDraftLogic.draftFromInvoice(latchedSessionInvoice)
     }
 
-    val rows = rememberSaveable(editorKey, saver = DraftRowsSaver) {
+    val localRows = rememberSaveable(editorKey, saver = DraftRowsSaver) {
         mutableStateListOf<DraftLineItem>().apply { addAll(initialDraft.rows) }
     }
-    var nextRowId by rememberSaveable(editorKey) {
+    var localNextRowId by rememberSaveable(editorKey) {
         mutableLongStateOf(initialDraft.nextRowId)
     }
-    var currencyCodeName by rememberSaveable(editorKey) {
+    var localCurrencyCodeName by rememberSaveable(editorKey) {
         mutableStateOf(initialDraft.currencyCode.wireValue)
     }
-    var customCurrencyLabel by rememberSaveable(editorKey) {
+    var localCustomCurrencyLabel by rememberSaveable(editorKey) {
         mutableStateOf(initialDraft.customCurrencyLabel)
     }
-    var currencyMenuExpanded by remember { mutableStateOf(false) }
-    var editingCustomCurrency by remember { mutableStateOf(false) }
-    var customCurrencyInput by remember { mutableStateOf(customCurrencyLabel) }
-
-    var analysisExpanded by rememberSaveable(editorKey) { mutableStateOf(false) }
-    var notes by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.notes ?: "") }
-    var receiptPhotoUri by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.receiptPhotoUri) }
-    var hasReceiptPhoto by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.hasReceiptPhoto ?: false) }
-    val invoiceDateMs = rememberSaveable(editorKey) {
+    var localAnalysisExpanded by rememberSaveable(editorKey) { mutableStateOf(false) }
+    var localNotes by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.notes ?: "") }
+    var localReceiptPhotoUri by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.receiptPhotoUri) }
+    var localHasReceiptPhoto by rememberSaveable(editorKey) { mutableStateOf(latchedSessionInvoice?.hasReceiptPhoto ?: false) }
+    var localStagedReceiptRef by rememberSaveable(editorKey) { mutableStateOf<String?>(null) }
+    val localCommittedReceiptRef = remember(editorKey) {
+        if (latchedSessionInvoice?.hasReceiptPhoto == true) {
+            latchedSessionInvoice.receiptPhotoUri?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    }
+    val localInvoiceDateMs = rememberSaveable(editorKey) {
         latchedEditBase?.originalInvoiceDateMs?.takeIf { it > 0L }
             ?: latchedSessionInvoice?.invoiceDateMs?.takeIf { it > 0L }
-            ?: System.currentTimeMillis()
+            ?: currentTimeMsProvider()
     }
-
-    var legacyReconciliationAcknowledged by rememberSaveable(editorKey) {
+    var localLegacyAck by rememberSaveable(editorKey) {
         mutableStateOf(!initialDraft.legacyReconciliationRequired)
     }
+
+    val rows: List<DraftLineItem> = if (useExternalDraft) externalDraft!!.rows else localRows
+    val activeCurrencyCode = if (useExternalDraft) {
+        externalDraft!!.currencyCode
+    } else {
+        InvoiceCurrencyCode.fromWire(localCurrencyCodeName)
+    }
+    val customCurrencyLabel = if (useExternalDraft) externalDraft!!.customCurrencyLabel else localCustomCurrencyLabel
+    val analysisExpanded = if (useExternalDraft) externalDraft!!.analysisExpanded else localAnalysisExpanded
+    val notes = if (useExternalDraft) externalDraft!!.notes else localNotes
+    val receiptPhotoUri = if (useExternalDraft) externalDraft!!.receiptPhotoUri else localReceiptPhotoUri
+    val hasReceiptPhoto = if (useExternalDraft) externalDraft!!.hasReceiptPhoto else localHasReceiptPhoto
+    val stagedReceiptRef = if (useExternalDraft) externalDraft!!.stagedReceiptRef else localStagedReceiptRef
+    val committedReceiptRef = if (useExternalDraft) externalDraft!!.committedReceiptRef else localCommittedReceiptRef
+    val invoiceDateMs = if (useExternalDraft) externalDraft!!.invoiceDateMs else localInvoiceDateMs
+    val legacyReconciliationRequired = if (useExternalDraft) {
+        externalDraft!!.legacyReconciliationRequired
+    } else {
+        initialDraft.legacyReconciliationRequired
+    }
+    val legacyReasonMessage = if (useExternalDraft) {
+        externalDraft!!.legacyReasonMessage
+    } else {
+        initialDraft.legacyReasonMessage
+    }
+    val legacyReconciliationAcknowledged = if (useExternalDraft) {
+        externalDraft!!.legacyReconciliationAcknowledged
+    } else {
+        localLegacyAck
+    }
+
+    var currencyMenuExpanded by remember { mutableStateOf(false) }
+    var editingCustomCurrency by remember { mutableStateOf(false) }
+    var customCurrencyInput by remember(customCurrencyLabel) { mutableStateOf(customCurrencyLabel) }
+
     var validationError by remember { mutableStateOf<String?>(null) }
     var errorRowId by remember { mutableStateOf<Long?>(null) }
     var pendingFocusRowId by remember { mutableStateOf<Long?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    val activeCurrencyCode = InvoiceCurrencyCode.fromWire(currencyCodeName)
     val activeCurrencySymbol = InvoiceDraftLogic.resolveCurrencySymbol(
         currencyCode = activeCurrencyCode,
         customCurrencyLabel = customCurrencyLabel,
@@ -206,20 +258,58 @@ fun InvoiceEditorScreen(
     val liveSummary = InvoiceDraftLogic.calculateLiveSummary(rows)
     val displayProductCount = rows.size
 
+    fun discardIfUnreferenced(ref: String?) {
+        if (ref.isNullOrBlank() || ref == committedReceiptRef) return
+        if (onDiscardStagedReceipt != null) {
+            onDiscardStagedReceipt(ref)
+        } else {
+            ReceiptAttachmentStore.deleteLocalReceiptIfOwned(context.filesDir, currentUid, ref)
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            } catch (_: SecurityException) {
-                // Session read permission remains valid
+        if (uri != null && !isSaving) {
+            val stageResult: Result<String> = when {
+                onStageReceiptPhoto != null -> onStageReceiptPhoto(uri)
+                !currentUid.isNullOrBlank() -> ReceiptAttachmentStore.stagePickedImage(context, currentUid, uri)
+                else -> Result.failure(IllegalStateException("تعذر حفظ الصورة محلياً بدون جلسة مستخدم نشطة"))
             }
-            receiptPhotoUri = uri.toString()
-            hasReceiptPhoto = true
+            stageResult.onSuccess { newOpaqueRef ->
+                val prevStaged = stagedReceiptRef
+                if (prevStaged != null && prevStaged != newOpaqueRef) {
+                    discardIfUnreferenced(prevStaged)
+                }
+                if (useExternalDraft) {
+                    onDraftChanged!! {
+                        it.copy(
+                            receiptPhotoUri = newOpaqueRef,
+                            hasReceiptPhoto = true,
+                            stagedReceiptRef = newOpaqueRef,
+                        )
+                    }
+                } else {
+                    localReceiptPhotoUri = newOpaqueRef
+                    localHasReceiptPhoto = true
+                    localStagedReceiptRef = newOpaqueRef
+                }
+                validationError = null
+            }.onFailure { err ->
+                validationError = err.message ?: "تعذر حفظ صورة الفاتورة محلياً"
+            }
+        }
+    }
+
+    val resolvedReceipt = remember(hasReceiptPhoto, receiptPhotoUri, currentUid) {
+        if (hasReceiptPhoto && !receiptPhotoUri.isNullOrBlank()) {
+            ReceiptAttachmentStore.resolveForDisplay(
+                context = context,
+                currentUid = currentUid,
+                rawRef = receiptPhotoUri,
+            )
+        } else {
+            null
         }
     }
 
@@ -273,9 +363,11 @@ fun InvoiceEditorScreen(
                 }
 
                 // Compact Circular Currency Switcher
+                val currencyToggleCd = "${stringResource(R.string.editor_currency_cd)}: $activeCurrencySymbol"
                 Box {
                     IconButton(
                         onClick = {
+                            if (isSaving) return@IconButton
                             validationError = null
                             if (editingCustomCurrency) {
                                 editingCustomCurrency = false
@@ -284,7 +376,10 @@ fun InvoiceEditorScreen(
                                 currencyMenuExpanded = !currencyMenuExpanded
                             }
                         },
-                        modifier = Modifier.testTag("currency_toggle_button"),
+                        enabled = !isSaving,
+                        modifier = Modifier
+                            .semantics { contentDescription = currencyToggleCd }
+                            .testTag("currency_toggle_button"),
                     ) {
                         Surface(
                             shape = CircleShape,
@@ -316,7 +411,7 @@ fun InvoiceEditorScreen(
                     }
 
                     DropdownMenu(
-                        expanded = currencyMenuExpanded,
+                        expanded = currencyMenuExpanded && !isSaving,
                         onDismissRequest = { currencyMenuExpanded = false },
                         containerColor = extras.surfacePure,
                         shape = RoundedCornerShape(18.dp),
@@ -351,7 +446,11 @@ fun InvoiceEditorScreen(
                                     }
                                 },
                                 onClick = {
-                                    currencyCodeName = code.wireValue
+                                    if (useExternalDraft) {
+                                        onDraftChanged!! { it.copy(currencyCode = code) }
+                                    } else {
+                                        localCurrencyCodeName = code.wireValue
+                                    }
                                     currencyMenuExpanded = false
                                     editingCustomCurrency = false
                                     validationError = null
@@ -391,7 +490,7 @@ fun InvoiceEditorScreen(
             }
 
             // Minimal Custom Currency Input Pill (only visible when custom currency is being entered)
-            AnimatedVisibility(visible = editingCustomCurrency) {
+            AnimatedVisibility(visible = editingCustomCurrency && !isSaving) {
                 Surface(
                     shape = CircleShape,
                     color = extras.surfacePure,
@@ -416,11 +515,12 @@ fun InvoiceEditorScreen(
                             BasicTextField(
                                 value = customCurrencyInput,
                                 onValueChange = { raw ->
-                                    if (raw.length <= InvoiceDraftLogic.MAX_CUSTOM_CURRENCY_LENGTH) {
+                                    if (!isSaving && raw.length <= InvoiceDraftLogic.MAX_CUSTOM_CURRENCY_LENGTH) {
                                         customCurrencyInput = raw
                                         validationError = null
                                     }
                                 },
+                                enabled = !isSaving,
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.titleMedium.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -433,10 +533,20 @@ fun InvoiceEditorScreen(
                         }
                         IconButton(
                             onClick = {
+                                if (isSaving) return@IconButton
                                 when (val res = InvoiceDraftLogic.validateCustomCurrencyLabel(customCurrencyInput)) {
                                     is CustomCurrencyResult.Valid -> {
-                                        customCurrencyLabel = res.label
-                                        currencyCodeName = InvoiceCurrencyCode.CUSTOM.wireValue
+                                        if (useExternalDraft) {
+                                            onDraftChanged!! {
+                                                it.copy(
+                                                    customCurrencyLabel = res.label,
+                                                    currencyCode = InvoiceCurrencyCode.CUSTOM,
+                                                )
+                                            }
+                                        } else {
+                                            localCustomCurrencyLabel = res.label
+                                            localCurrencyCodeName = InvoiceCurrencyCode.CUSTOM.wireValue
+                                        }
                                         editingCustomCurrency = false
                                         validationError = null
                                     }
@@ -445,6 +555,7 @@ fun InvoiceEditorScreen(
                                     }
                                 }
                             },
+                            enabled = !isSaving,
                             modifier = Modifier.testTag("custom_currency_confirm"),
                         ) {
                             Surface(
@@ -468,6 +579,7 @@ fun InvoiceEditorScreen(
                                 customCurrencyInput = customCurrencyLabel
                                 validationError = null
                             },
+                            enabled = !isSaving,
                             modifier = Modifier.testTag("custom_currency_cancel"),
                         ) {
                             Icon(
@@ -482,7 +594,7 @@ fun InvoiceEditorScreen(
             }
 
             // Legacy Unreconciled Record Notice (only when editing legacy mixed/inconsistent invoice)
-            if (initialDraft.legacyReconciliationRequired && !legacyReconciliationAcknowledged) {
+            if (legacyReconciliationRequired && !legacyReconciliationAcknowledged) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -493,16 +605,22 @@ fun InvoiceEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = initialDraft.legacyReasonMessage.orEmpty(),
+                        text = legacyReasonMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (liveSummary.totalMinor > 0L) {
                         TextButton(
                             onClick = {
-                                legacyReconciliationAcknowledged = true
+                                if (isSaving) return@TextButton
+                                if (useExternalDraft) {
+                                    onDraftChanged!! { it.copy(legacyReconciliationAcknowledged = true) }
+                                } else {
+                                    localLegacyAck = true
+                                }
                                 validationError = null
                             },
+                            enabled = !isSaving,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("legacy_reconcile_confirm_button"),
@@ -545,6 +663,7 @@ fun InvoiceEditorScreen(
                                 row = row,
                                 currencySymbol = activeCurrencySymbol,
                                 canRemove = rows.size > 1,
+                                enabled = !isSaving,
                                 hasError = errorRowId == row.id,
                                 shouldRequestFocus = pendingFocusRowId == row.id,
                                 onFocusConsumed = {
@@ -553,20 +672,41 @@ fun InvoiceEditorScreen(
                                     }
                                 },
                                 onUpdate = { updated ->
-                                    val pos = rows.indexOfFirst { it.id == row.id }
-                                    if (pos >= 0) {
-                                        rows[pos] = updated
+                                    if (isSaving) return@EditableProductRow
+                                    if (useExternalDraft) {
+                                        onDraftChanged!! { state ->
+                                            val updatedList = state.rows.map { existing ->
+                                                if (existing.id == row.id) updated else existing
+                                            }
+                                            state.withRows(updatedList)
+                                        }
+                                    } else {
+                                        val pos = localRows.indexOfFirst { it.id == row.id }
+                                        if (pos >= 0) {
+                                            localRows[pos] = updated
+                                        }
                                     }
                                     validationError = null
                                     errorRowId = null
                                 },
                                 onRemove = {
-                                    val pos = rows.indexOfFirst { it.id == row.id }
-                                    if (pos >= 0 && rows.size > 1) {
-                                        rows.removeAt(pos)
-                                        validationError = null
-                                        errorRowId = null
+                                    if (isSaving) return@EditableProductRow
+                                    if (useExternalDraft) {
+                                        onDraftChanged!! { state ->
+                                            if (state.rows.size > 1) {
+                                                state.withRows(state.rows.filterNot { it.id == row.id })
+                                            } else {
+                                                state
+                                            }
+                                        }
+                                    } else {
+                                        val pos = localRows.indexOfFirst { it.id == row.id }
+                                        if (pos >= 0 && localRows.size > 1) {
+                                            localRows.removeAt(pos)
+                                        }
                                     }
+                                    validationError = null
+                                    errorRowId = null
                                 },
                             )
                         }
@@ -578,14 +718,30 @@ fun InvoiceEditorScreen(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(CircleShape)
-                        .clickable(role = Role.Button) {
+                        .clickable(enabled = !isSaving, role = Role.Button) {
                             if (rows.size >= InvoiceDraftLogic.MAX_LINE_ITEMS) {
                                 validationError = "الحد الأقصى هو ٣٠ منتجاً في الفاتورة الواحدة"
                                 errorRowId = null
                             } else {
-                                val createdId = nextRowId++
-                                rows.add(DraftLineItem(id = createdId))
-                                pendingFocusRowId = createdId
+                                if (useExternalDraft) {
+                                    val createdId = externalDraft!!.nextRowId
+                                    onDraftChanged!! { state ->
+                                        if (state.rows.size >= InvoiceDraftLogic.MAX_LINE_ITEMS) {
+                                            state
+                                        } else {
+                                            val nextId = state.nextRowId
+                                            state.withRows(
+                                                newRows = state.rows + DraftLineItem(id = nextId),
+                                                newNextRowId = nextId + 1L,
+                                            )
+                                        }
+                                    }
+                                    pendingFocusRowId = createdId
+                                } else {
+                                    val createdId = localNextRowId++
+                                    localRows.add(DraftLineItem(id = createdId))
+                                    pendingFocusRowId = createdId
+                                }
                                 validationError = null
                                 errorRowId = null
                             }
@@ -609,14 +765,14 @@ fun InvoiceEditorScreen(
                 }
             }
 
-            // Flat Optional Receipt Photo Attachment Row
+            // Flat Optional Receipt Photo Attachment Row (local-only on this device; A07)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(role = Role.Button) {
+                        .clickable(enabled = !isSaving, role = Role.Button) {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
@@ -629,6 +785,7 @@ fun InvoiceEditorScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(
                             imageVector = StitchIcons.AddAPhoto,
@@ -648,6 +805,7 @@ fun InvoiceEditorScreen(
                                 text = stringResource(R.string.editor_attach_receipt_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("receipt_local_only_subtitle"),
                             )
                         }
                     }
@@ -655,9 +813,23 @@ fun InvoiceEditorScreen(
                     if (hasReceiptPhoto) {
                         TextButton(
                             onClick = {
-                                receiptPhotoUri = null
-                                hasReceiptPhoto = false
+                                if (isSaving) return@TextButton
+                                discardIfUnreferenced(stagedReceiptRef)
+                                if (useExternalDraft) {
+                                    onDraftChanged!! {
+                                        it.copy(
+                                            receiptPhotoUri = null,
+                                            hasReceiptPhoto = false,
+                                            stagedReceiptRef = null,
+                                        )
+                                    }
+                                } else {
+                                    localReceiptPhotoUri = null
+                                    localHasReceiptPhoto = false
+                                    localStagedReceiptRef = null
+                                }
                             },
+                            enabled = !isSaving,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("remove_receipt_button"),
@@ -671,21 +843,79 @@ fun InvoiceEditorScreen(
                     }
                 }
 
-                if (hasReceiptPhoto && !receiptPhotoUri.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(150.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(extras.surfaceSubtle),
-                    ) {
-                        AsyncImage(
-                            model = receiptPhotoUri,
-                            contentDescription = stringResource(R.string.receipt_photo_attached_cd),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                when (resolvedReceipt) {
+                    is ReceiptAttachmentStore.ResolvedReceiptAttachment.LocalFile -> {
+                        val imageRequest = remember(resolvedReceipt.file.absolutePath) {
+                            ImageRequest.Builder(context)
+                                .data(resolvedReceipt.file)
+                                .size(ReceiptAttachmentStore.PREVIEW_MAX_SIZE_PX)
+                                .build()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(extras.surfaceSubtle)
+                                .testTag("receipt_preview_image"),
+                        ) {
+                            AsyncImage(
+                                model = imageRequest,
+                                contentDescription = stringResource(R.string.receipt_photo_attached_cd),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
+                    is ReceiptAttachmentStore.ResolvedReceiptAttachment.LegacyContentUri -> {
+                        val imageRequest = remember(resolvedReceipt.rawUri) {
+                            ImageRequest.Builder(context)
+                                .data(resolvedReceipt.uri)
+                                .size(ReceiptAttachmentStore.PREVIEW_MAX_SIZE_PX)
+                                .build()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(extras.surfaceSubtle)
+                                .testTag("receipt_preview_image"),
+                        ) {
+                            AsyncImage(
+                                model = imageRequest,
+                                contentDescription = stringResource(R.string.receipt_photo_attached_cd),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    is ReceiptAttachmentStore.ResolvedReceiptAttachment.Unavailable -> {
+                        val noticeRes = when (resolvedReceipt.reason) {
+                            ReceiptAttachmentStore.ReceiptUnavailableReason.MISSING_ON_THIS_DEVICE,
+                            ReceiptAttachmentStore.ReceiptUnavailableReason.DIFFERENT_ACCOUNT ->
+                                R.string.editor_receipt_unavailable_local
+                            ReceiptAttachmentStore.ReceiptUnavailableReason.LEGACY_PERMISSION_REVOKED ->
+                                R.string.editor_receipt_unavailable_legacy
+                            ReceiptAttachmentStore.ReceiptUnavailableReason.UNSAFE_OR_INVALID_URI ->
+                                R.string.editor_receipt_unavailable_invalid
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = extras.surfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("receipt_unavailable_notice"),
+                        ) {
+                            Text(
+                                text = stringResource(noticeRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    }
+                    null -> Unit
                 }
             }
 
@@ -714,7 +944,13 @@ fun InvoiceEditorScreen(
                     }
 
                     Surface(
-                        onClick = { analysisExpanded = !analysisExpanded },
+                        onClick = {
+                            if (useExternalDraft) {
+                                onDraftChanged!! { it.copy(analysisExpanded = !it.analysisExpanded) }
+                            } else {
+                                localAnalysisExpanded = !localAnalysisExpanded
+                            }
+                        },
                         shape = CircleShape,
                         color = extras.surfaceSubtle,
                         modifier = Modifier
@@ -763,13 +999,23 @@ fun InvoiceEditorScreen(
                     )
                     BasicTextField(
                         value = notes,
-                        onValueChange = { notes = it.take(500) },
+                        onValueChange = { next ->
+                            if (isSaving) return@BasicTextField
+                            val bounded = next.take(500)
+                            if (useExternalDraft) {
+                                onDraftChanged!! { it.copy(notes = bounded) }
+                            } else {
+                                localNotes = bounded
+                            }
+                        },
+                        enabled = !isSaving,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("invoice_notes_input"),
                     )
                 }
@@ -846,7 +1092,7 @@ fun InvoiceEditorScreen(
                         receiptPhotoUri = receiptPhotoUri,
                         notes = notes,
                         invoiceDateMs = invoiceDateMs,
-                        legacyReconciliationRequired = initialDraft.legacyReconciliationRequired,
+                        legacyReconciliationRequired = legacyReconciliationRequired,
                         legacyReconciliationAcknowledged = legacyReconciliationAcknowledged,
                     )
                     when (result) {
@@ -927,6 +1173,7 @@ private fun EditableProductRow(
     row: DraftLineItem,
     currencySymbol: String,
     canRemove: Boolean,
+    enabled: Boolean,
     hasError: Boolean,
     shouldRequestFocus: Boolean,
     onFocusConsumed: () -> Unit,
@@ -964,11 +1211,11 @@ private fun EditableProductRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Product Name (borderless)
+            // Product Name (borderless, 48dp accessible touch height)
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 32.dp),
+                    .heightIn(min = 48.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (row.name.isEmpty()) {
@@ -983,8 +1230,11 @@ private fun EditableProductRow(
                 BasicTextField(
                     value = row.name,
                     onValueChange = { next ->
-                        onUpdate(row.copy(name = next.take(InvoiceDraftLogic.MAX_ITEM_NAME_LENGTH)))
+                        if (enabled) {
+                            onUpdate(row.copy(name = next.take(InvoiceDraftLogic.MAX_ITEM_NAME_LENGTH)))
+                        }
                     },
+                    enabled = enabled,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.titleMedium.copy(
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1010,8 +1260,8 @@ private fun EditableProductRow(
                     )
                     Box(
                         modifier = Modifier
-                            .width(36.dp)
-                            .heightIn(min = 32.dp),
+                            .width(40.dp)
+                            .heightIn(min = 48.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (row.quantityText.isEmpty()) {
@@ -1028,8 +1278,11 @@ private fun EditableProductRow(
                         BasicTextField(
                             value = row.quantityText,
                             onValueChange = { next ->
-                                onUpdate(row.copy(quantityText = next.take(6)))
+                                if (enabled) {
+                                    onUpdate(row.copy(quantityText = next.take(6)))
+                                }
                             },
+                            enabled = enabled,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -1064,7 +1317,7 @@ private fun EditableProductRow(
                     Box(
                         modifier = Modifier
                             .widthIn(min = 56.dp, max = 82.dp)
-                            .heightIn(min = 32.dp),
+                            .heightIn(min = 48.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         if (row.unitPriceText.isEmpty()) {
@@ -1082,8 +1335,11 @@ private fun EditableProductRow(
                         BasicTextField(
                             value = row.unitPriceText,
                             onValueChange = { next ->
-                                onUpdate(row.copy(unitPriceText = next.take(14)))
+                                if (enabled) {
+                                    onUpdate(row.copy(unitPriceText = next.take(14)))
+                                }
                             },
+                            enabled = enabled,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             textStyle = MaterialTheme.typography.titleMedium.copy(
@@ -1108,6 +1364,7 @@ private fun EditableProductRow(
             if (canRemove) {
                 IconButton(
                     onClick = onRemove,
+                    enabled = enabled,
                     modifier = Modifier.testTag("row_remove_$index"),
                 ) {
                     Icon(
@@ -1131,7 +1388,7 @@ private fun EditableProductRow(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button) { categoryMenuExpanded = true }
+                        .clickable(enabled = enabled, role = Role.Button) { categoryMenuExpanded = true }
                         .padding(horizontal = 4.dp, vertical = 4.dp)
                         .testTag("row_category_$index"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1160,7 +1417,7 @@ private fun EditableProductRow(
 
                 // Anchored Floating White Category Popover matching invoice-editor-category-selection
                 DropdownMenu(
-                    expanded = categoryMenuExpanded,
+                    expanded = categoryMenuExpanded && enabled,
                     onDismissRequest = { categoryMenuExpanded = false },
                     containerColor = extras.surfacePure,
                     shape = RoundedCornerShape(16.dp),

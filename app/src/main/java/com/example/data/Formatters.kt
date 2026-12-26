@@ -32,42 +32,73 @@ object FawateeriFormatters {
     private val arabicIndicDigits = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
 
     fun formatWholeAmount(amount: Double): String {
+        if (!amount.isFinite()) return "0"
         val rounded = kotlin.math.round(amount).toLong()
-        return if (rounded < 0) "-${wholeFormat.format(abs(rounded))}" else wholeFormat.format(rounded)
+        return formatWholeLongSafe(rounded)
     }
 
     fun formatWholeMinor(amountMinor: Long): String {
         val rounded = BigDecimal.valueOf(amountMinor, 2)
             .setScale(0, RoundingMode.HALF_UP)
             .longValueExact()
-        return if (rounded < 0L) "-${wholeFormat.format(abs(rounded))}" else wholeFormat.format(rounded)
+        return formatWholeLongSafe(rounded)
     }
 
-    fun formatDecimalAmount(amount: Double): String {
-        return synchronized(decimalFormat) {
-            decimalFormat.format(amount)
+    /**
+     * Exact monetary display from canonical minor units (A06):
+     * - Omits `.00` ONLY when the value is an exact whole number (`amountMinor % 100L == 0L`).
+     * - Otherwise preserves exact two decimal places including `-0.40`, `0.01`, `10.50`.
+     * - Safe for `Long.MIN_VALUE` and thread-safe without unsynchronized `DecimalFormat`.
+     */
+    fun formatExactMinor(amountMinor: Long): String {
+        return if (amountMinor % 100L == 0L) {
+            formatWholeLongSafe(amountMinor / 100L)
+        } else {
+            formatMinorAmount(amountMinor)
         }
     }
 
+    /**
+     * Exact monetary display from validated Double amount (used for income/legacy displays).
+     */
+    fun formatExactAmount(amount: Double): String {
+        val minor = InvoiceDraftLogic.doubleToMinorUnits(amount) ?: return "0"
+        return formatExactMinor(minor)
+    }
+
+    fun formatDecimalAmount(amount: Double): String {
+        val minor = InvoiceDraftLogic.doubleToMinorUnits(amount) ?: return "0.00"
+        return formatMinorAmount(minor)
+    }
+
     fun formatMinorAmount(amountMinor: Long): String {
-        val absMinor = abs(amountMinor)
-        val major = absMinor / 100L
-        val cents = absMinor % 100L
-        val majorStr = synchronized(wholeFormat) { wholeFormat.format(major) }
-        val sign = if (amountMinor < 0L) "-" else ""
+        val bd = BigDecimal.valueOf(amountMinor, 2)
+        val isNegative = bd.signum() < 0
+        val absBd = bd.abs()
+        val majorBig = absBd.toBigInteger()
+        val cents = absBd.remainder(BigDecimal.ONE).movePointRight(2).intValueExact()
+        val majorStr = synchronized(wholeFormat) { wholeFormat.format(majorBig) }
+        val sign = if (isNegative) "-" else ""
         return "$sign$majorStr.${cents.toString().padStart(2, '0')}"
     }
 
+    private fun formatWholeLongSafe(value: Long): String {
+        val bd = BigDecimal.valueOf(value)
+        val isNegative = bd.signum() < 0
+        val formattedAbs = synchronized(wholeFormat) { wholeFormat.format(bd.abs()) }
+        return if (isNegative) "-$formattedAbs" else formattedAbs
+    }
+
     fun formatEditableMinor(amountMinor: Long): String {
-        val absMinor = abs(amountMinor)
-        val major = absMinor / 100L
-        val cents = absMinor % 100L
-        return if (cents == 0L) {
-            major.toString()
-        } else if (cents % 10L == 0L) {
-            "$major.${cents / 10L}"
+        val bd = BigDecimal.valueOf(amountMinor, 2).abs()
+        val majorBig = bd.toBigInteger()
+        val cents = bd.remainder(BigDecimal.ONE).movePointRight(2).intValueExact()
+        return if (cents == 0) {
+            majorBig.toString()
+        } else if (cents % 10 == 0) {
+            "$majorBig.${cents / 10}"
         } else {
-            "$major.${cents.toString().padStart(2, '0')}"
+            "$majorBig.${cents.toString().padStart(2, '0')}"
         }
     }
 

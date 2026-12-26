@@ -101,6 +101,24 @@ interface InvoiceDataSource {
     )
 
     /**
+     * Compare-and-set atomic physical deletion for Legacy V1 (no schemaVersion) documents.
+     * Reads the server document inside a transaction, runs [verifyBeforeDelete] to assert owner,
+     * absence of schemaVersion, and expected legacy fingerprint, and only then deletes atomically.
+     */
+    suspend fun deleteLegacyParentCas(
+        uid: String,
+        invoiceId: String,
+        verifyBeforeDelete: (currentServerParent: RawDocument?) -> Unit,
+    ) {
+        val current = getInvoiceParentResult(uid, invoiceId, fromServer = true)
+        if (current.isFromCache || current.hasPendingWrites) {
+            throw InvoiceAuthoritativeReadException("تعذر التحقق من حالة الفاتورة السابقة على الخادم قبل الحذف؛ حاول مرة أخرى.")
+        }
+        verifyBeforeDelete(current.document)
+        deleteLegacyParent(uid, invoiceId)
+    }
+
+    /**
      * Compare-and-set atomic upgrade from Legacy V1 (no schemaVersion) to V2 rev 1 + N rows.
      * Verifies the server parent document is still unchanged before writing full V2 replacement
      * and all lineItems in a single atomic transaction commit.
@@ -242,6 +260,30 @@ class FirestoreInvoiceDataSource(
         invoiceId: String,
     ) {
         invoiceDocument(uid, invoiceId).delete().await()
+    }
+
+    override suspend fun deleteLegacyParentCas(
+        uid: String,
+        invoiceId: String,
+        verifyBeforeDelete: (currentServerParent: RawDocument?) -> Unit,
+    ) {
+        val parentRef = invoiceDocument(uid, invoiceId)
+        db.runTransaction { transaction ->
+            val snap = transaction.get(parentRef)
+            val currentDoc = if (snap.exists()) {
+                RawDocument(
+                    id = snap.id,
+                    data = snap.getData(DocumentSnapshot.ServerTimestampBehavior.NONE).orEmpty(),
+                    isFromCache = snap.metadata.isFromCache,
+                    hasPendingWrites = snap.metadata.hasPendingWrites(),
+                )
+            } else {
+                null
+            }
+            verifyBeforeDelete(currentDoc)
+            transaction.delete(parentRef)
+            null
+        }.await()
     }
 
     override suspend fun upgradeLegacyV1ToV2Cas(

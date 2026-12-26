@@ -10,6 +10,8 @@ workflows:
         - my_bills_debug_signing
       vars:
         APP_ID: "com.aistudio.fawateeri.kzmpxr"
+        EXPECTED_FIREBASE_PROJECT_ID: "gen-lang-client-0015748912"
+        EXPECTED_FIRESTORE_DATABASE_ID: "ai-studio-android-9349abd8-83b0-4146-8a1c-bf3837e5e81d"
         EXPECTED_VERSION_NAME: "1.0"
         EXPECTED_VERSION_CODE: "1"
         EXPECTED_MIN_SDK: "24"
@@ -146,6 +148,8 @@ workflows:
 
           raw_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").strip()
           expected_app_id = os.environ["APP_ID"]
+          expected_project_id = os.environ["EXPECTED_FIREBASE_PROJECT_ID"]
+          expected_db_id = os.environ["EXPECTED_FIRESTORE_DATABASE_ID"]
           output_path = "app/google-services.json"
 
           try:
@@ -167,6 +171,11 @@ workflows:
           project_id = (data.get("project_info") or {}).get("project_id", "")
           if not isinstance(project_id, str) or not project_id.strip() or project_id == "remixed-project-id":
               sys.stderr.write("ERROR: google-services.json has missing or placeholder project_info.project_id.\n")
+              sys.exit(1)
+          if project_id.strip() != expected_project_id:
+              sys.stderr.write(
+                  f"ERROR: google-services.json project_info.project_id does not match expected project '{expected_project_id}'.\n"
+              )
               sys.exit(1)
 
           clients = data.get("client")
@@ -216,15 +225,17 @@ workflows:
               if elem.attrib.get("name") == "firestore_database_id" and elem.text:
                   db_id = elem.text.strip()
                   break
-          if not db_id or db_id == "(default)":
-              sys.stderr.write("ERROR: firebase_applet_config.xml must specify a non-default firestore_database_id.\n")
+          if not db_id or db_id == "(default)" or db_id != expected_db_id:
+              sys.stderr.write(
+                  f"ERROR: firebase_applet_config.xml firestore_database_id must match expected named database '{expected_db_id}'.\n"
+              )
               sys.exit(1)
 
           with open(output_path, "wb") as handle:
               handle.write(decoded)
           os.chmod(output_path, 0o600)
           print("Validated Firebase configuration for applicationId:", expected_app_id)
-          print("Verified OAuth web client (client_type 3) and named Firestore database configuration.")
+          print("Verified pinned Firebase project, OAuth web client (client_type 3), and named Firestore database configuration.")
           PYEOF
 
       - name: Restore and validate debug keystore
@@ -372,6 +383,8 @@ workflows:
         - my_bills_release_signing
       vars:
         APP_ID: "com.aistudio.fawateeri.kzmpxr"
+        EXPECTED_FIREBASE_PROJECT_ID: "gen-lang-client-0015748912"
+        EXPECTED_FIRESTORE_DATABASE_ID: "ai-studio-android-9349abd8-83b0-4146-8a1c-bf3837e5e81d"
         EXPECTED_VERSION_NAME: "1.0"
         EXPECTED_VERSION_CODE: "1"
         EXPECTED_MIN_SDK: "24"
@@ -508,6 +521,8 @@ workflows:
 
           raw_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").strip()
           expected_app_id = os.environ["APP_ID"]
+          expected_project_id = os.environ["EXPECTED_FIREBASE_PROJECT_ID"]
+          expected_db_id = os.environ["EXPECTED_FIRESTORE_DATABASE_ID"]
           output_path = "app/google-services.json"
 
           try:
@@ -529,6 +544,11 @@ workflows:
           project_id = (data.get("project_info") or {}).get("project_id", "")
           if not isinstance(project_id, str) or not project_id.strip() or project_id == "remixed-project-id":
               sys.stderr.write("ERROR: google-services.json has missing or placeholder project_info.project_id.\n")
+              sys.exit(1)
+          if project_id.strip() != expected_project_id:
+              sys.stderr.write(
+                  f"ERROR: google-services.json project_info.project_id does not match expected project '{expected_project_id}'.\n"
+              )
               sys.exit(1)
 
           clients = data.get("client")
@@ -578,15 +598,17 @@ workflows:
               if elem.attrib.get("name") == "firestore_database_id" and elem.text:
                   db_id = elem.text.strip()
                   break
-          if not db_id or db_id == "(default)":
-              sys.stderr.write("ERROR: firebase_applet_config.xml must specify a non-default firestore_database_id.\n")
+          if not db_id or db_id == "(default)" or db_id != expected_db_id:
+              sys.stderr.write(
+                  f"ERROR: firebase_applet_config.xml firestore_database_id must match expected named database '{expected_db_id}'.\n"
+              )
               sys.exit(1)
 
           with open(output_path, "wb") as handle:
               handle.write(decoded)
           os.chmod(output_path, 0o600)
           print("Validated Firebase configuration for applicationId:", expected_app_id)
-          print("Verified OAuth web client (client_type 3) and named Firestore database configuration.")
+          print("Verified pinned Firebase project, OAuth web client (client_type 3), and named Firestore database configuration.")
           PYEOF
 
       - name: Restore and validate release keystore

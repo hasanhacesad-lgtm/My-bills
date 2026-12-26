@@ -334,6 +334,9 @@ object InvoiceV2Codec {
         if (cleanUri != null) {
             require(hasReceiptPhoto) { "receiptPhotoUri forbidden when hasReceiptPhoto is false" }
             require(cleanUri.length <= MAX_RECEIPT_URI_LENGTH) { "receiptPhotoUri exceeds max length" }
+            require(ReceiptAttachmentStore.isAllowedPersistedReceiptRefForUid(cleanUri, userId)) {
+                "receiptPhotoUri must be an owned local-receipt reference or preserved legacy content:// URI"
+            }
             payload["receiptPhotoUri"] = cleanUri
         }
 

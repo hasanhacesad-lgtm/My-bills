@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -224,5 +226,78 @@ class AnalyticsScreenTest {
         composeRule.onNodeWithTag("analytics_screen").performScrollToKey("analytics_categories_list")
         composeRule.onNodeWithTag("analytics_unallocated_legacy_row").assertIsDisplayed()
         composeRule.onNodeWithText("غير موزّع (فواتير سابقة)").assertIsDisplayed()
+    }
+
+    @Test
+    fun hAuditAnalyticsExactDecimalAndCycleWording() {
+        val tz = TimeZone.getTimeZone("UTC")
+        val now = utcTime(2026, Calendar.MARCH, 20, 14)
+        val incomes = listOf(
+            IncomeRecord(
+                id = "inc_prev",
+                amount = 1000.0,
+                periodType = CyclePeriod.MONTHLY.wireValue,
+                cycleLabel = "فبراير",
+                recordedAtMs = utcTime(2026, Calendar.FEBRUARY, 1, 9),
+            ),
+            IncomeRecord(
+                id = "inc_cur",
+                amount = 1000.0,
+                periodType = CyclePeriod.MONTHLY.wireValue,
+                cycleLabel = "مارس",
+                recordedAtMs = utcTime(2026, Calendar.MARCH, 1, 9),
+            ),
+        )
+        val invoices = listOf(
+            Invoice(
+                id = "inv_prev",
+                title = "قهوة",
+                amount = 100.0,
+                amountMinor = 10_000L,
+                categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.FEBRUARY, 5, 10),
+                lineItems = listOf(
+                    InvoiceLineItem("قهوة", 100.0, InvoiceCategory.GROCERIES.wireValue, 1, 100.0, 0, 10_000L, 10_000L)
+                ),
+            ),
+            Invoice(
+                id = "inv_cur",
+                title = "قهوة",
+                amount = 123.45,
+                amountMinor = 12_345L,
+                categories = listOf(InvoiceCategory.GROCERIES.wireValue),
+                invoiceDateMs = utcTime(2026, Calendar.MARCH, 5, 10),
+                lineItems = listOf(
+                    InvoiceLineItem("قهوة", 123.45, InvoiceCategory.GROCERIES.wireValue, 1, 123.45, 0, 12_345L, 12_345L)
+                ),
+            ),
+        )
+
+        val projected = DashboardProjection.project(
+            invoices = invoices,
+            incomes = incomes,
+            period = CyclePeriod.MONTHLY,
+            query = "",
+            sortOrder = InvoiceSortOrder.NEWEST,
+            nowMs = now,
+            timeZone = tz,
+        )
+
+        composeRule.setContent {
+            FawateeriTheme {
+                AnalyticsScreen(
+                    data = projected,
+                    onPeriodSelected = {},
+                    onBackToInvoices = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // A06: Exact fractional value 123.45 preserved (not rounded to 123)
+        composeRule.onAllNodesWithText("123.45", substring = true).onFirst().assertIsDisplayed()
+        // A09: Active cycle wording refers faithfully to current/previous cycle rather than fake calendar month
+        composeRule.onNodeWithTag("analytics_top_product_insight")
+            .assertTextContains("الدورة", substring = true)
     }
 }

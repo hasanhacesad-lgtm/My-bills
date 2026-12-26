@@ -135,15 +135,18 @@ fun InvoiceListCard(
                 }
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.testTag("invoice_card_categories_${invoice.id}"),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("invoice_card_categories_${invoice.id}"),
                     ) {
-                        val iconSize = if (parsedCats.size >= 5) 13.dp else 15.dp
+                        val iconSize = if (parsedCats.size >= 5) 12.dp else 15.dp
                         parsedCats.forEach { cat ->
                             Icon(
                                 imageVector = categoryIcon(cat),
@@ -158,7 +161,9 @@ fun InvoiceListCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
 
@@ -166,6 +171,8 @@ fun InvoiceListCard(
                         text = "•",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
 
                     Text(
@@ -173,15 +180,20 @@ fun InvoiceListCard(
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+
+            val exactAmountDisplay = invoice.resolvedAmountMinor()
+                ?.let { FawateeriFormatters.formatExactMinor(it) }
+                ?: FawateeriFormatters.formatExactAmount(invoice.amount)
 
             LtrCurrencyValue(
                 symbol = currencySymbol,
-                value = FawateeriFormatters.formatDecimalAmount(invoice.amount),
+                value = exactAmountDisplay,
                 symbolStyle = MaterialTheme.typography.labelMedium,
                 symbolColor = extras.charcoal,
                 valueStyle = MaterialTheme.typography.headlineMedium.copy(

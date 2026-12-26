@@ -174,6 +174,7 @@ fun AnalyticsScreen(
         item(key = "analytics_hero_carousel") {
             AnalyticsHeroCarousel(
                 analytics = analytics,
+                hasActiveCycle = data.hasActiveCycle,
             )
         }
 
@@ -278,6 +279,7 @@ fun AnalyticsScreen(
 @Composable
 private fun AnalyticsHeroCarousel(
     analytics: AnalyticsProjection,
+    hasActiveCycle: Boolean,
 ) {
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
@@ -297,7 +299,10 @@ private fun AnalyticsHeroCarousel(
                 .testTag("analytics_hero_pager"),
         ) { page ->
             when (page) {
-                0 -> TopProductHeroCard(analytics = analytics)
+                0 -> TopProductHeroCard(
+                    analytics = analytics,
+                    hasActiveCycle = hasActiveCycle,
+                )
                 else -> SpendingTrendHeroCard(trend = analytics.spendingTrend)
             }
         }
@@ -390,6 +395,7 @@ private fun DotGridHeroCardSurface(
 @Composable
 private fun TopProductHeroCard(
     analytics: AnalyticsProjection,
+    hasActiveCycle: Boolean,
 ) {
     val extras = FawateeriThemeExtras.colors
     val topProduct = analytics.topProduct
@@ -455,6 +461,7 @@ private fun TopProductHeroCard(
                             sharePercent = pctInt,
                             deltaPercent = topProduct.deltaPercent,
                             period = analytics.period,
+                            hasActiveCycle = hasActiveCycle,
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -695,11 +702,15 @@ private fun SpendingTrendLineChart(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val trendSummary = points.joinToString("، ") { pt ->
+            "${pt.label}: \u20BA${FawateeriFormatters.formatExactMinor(pt.amountMinor)}"
+        }
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(96.dp),
+                    .height(96.dp)
+                    .semantics { contentDescription = trendSummary },
             ) {
                 if (points.isEmpty()) return@Canvas
                 val w = size.width
@@ -781,7 +792,7 @@ private fun SpendingTrendLineChart(
                         style = Stroke(width = 1.5.dp.toPx()),
                     )
 
-                    val labelStr = FawateeriFormatters.formatWholeMinor(point.amountMinor)
+                    val labelStr = FawateeriFormatters.formatExactMinor(point.amountMinor)
                     val measured = textMeasurer.measure(
                         text = labelStr,
                         style = TextStyle(
@@ -1045,11 +1056,7 @@ private fun UnallocatedLegacyBlock(
 }
 
 private fun formatAnalyticsMoney(amountMinor: Long): String {
-    return if (amountMinor % 100L == 0L) {
-        FawateeriFormatters.formatWholeMinor(amountMinor)
-    } else {
-        FawateeriFormatters.formatMinorAmount(amountMinor)
-    }
+    return FawateeriFormatters.formatExactMinor(amountMinor)
 }
 
 private fun buildTopProductInsightText(
@@ -1057,9 +1064,18 @@ private fun buildTopProductInsightText(
     sharePercent: Int,
     deltaPercent: Int?,
     period: CyclePeriod,
+    hasActiveCycle: Boolean,
 ): String {
-    val periodNoun = if (period == CyclePeriod.MONTHLY) "هذا الشهر" else "هذا الأسبوع"
-    val prevPeriodNoun = if (period == CyclePeriod.MONTHLY) "الشهر الماضي" else "الأسبوع الماضي"
+    val periodNoun = if (hasActiveCycle) {
+        if (period == CyclePeriod.MONTHLY) "في هذه الدورة الشهرية" else "في هذه الدورة الأسبوعية"
+    } else {
+        if (period == CyclePeriod.MONTHLY) "هذا الشهر" else "هذا الأسبوع"
+    }
+    val prevPeriodNoun = if (hasActiveCycle) {
+        "الدورة السابقة"
+    } else {
+        if (period == CyclePeriod.MONTHLY) "الشهر الماضي" else "الأسبوع الماضي"
+    }
     return when {
         deltaPercent == null ->
             "أنفقت $sharePercent% من مصروفاتك على $displayName $periodNoun — لا توجد بيانات للمقارنة."

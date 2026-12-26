@@ -131,13 +131,13 @@ fun onGoogleSignInClicked(
                 onAuthError("نوع بيانات الاعتماد غير متوقع.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            Log.w(AUTH_TAG, "Google Sign-In flow cancelled (${e::class.java.simpleName})")
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول عبر Google")
+            Log.e(AUTH_TAG, "Google Sign-In failed (${e::class.java.simpleName})")
+            onAuthError("فشل تسجيل الدخول عبر Google. تحقق من الاتصال وحاول مرة أخرى.")
         }
     }
 }
@@ -147,14 +147,16 @@ fun signOutUser(
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {},
 ) {
+    // Invalidate Firebase Auth synchronously FIRST so no queued operation can observe
+    // a stale authenticated user while CredentialManager clears OS state asynchronously.
+    Firebase.auth.signOut()
     scope.launch {
         withContext(NonCancellable) {
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
+                Log.w(AUTH_TAG, "Failed to clear credential state (${e::class.java.simpleName})")
             } finally {
-                Firebase.auth.signOut()
                 onSignOutComplete()
             }
         }

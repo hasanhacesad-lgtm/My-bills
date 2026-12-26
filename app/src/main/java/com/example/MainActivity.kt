@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -45,7 +46,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -62,7 +62,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -72,12 +74,19 @@ import com.example.auth.signOutUser
 import com.example.data.CyclePeriod
 import com.example.data.DashboardData
 import com.example.data.FawateeriRepository
+import com.example.data.IncomeDeleteTarget
 import com.example.data.Invoice
 import com.example.data.InvoiceEditBase
 import com.example.data.InvoiceSortOrder
+import com.example.data.ReceiptAttachmentStore
 import com.example.data.ValidatedInvoiceSnapshot
+import com.example.ui.AuthenticatedRoute
 import com.example.ui.FawateeriUiState
 import com.example.ui.FawateeriViewModel
+import com.example.ui.IncomeEntryDraftState
+import com.example.ui.InvoiceEditorDraftState
+import com.example.ui.PendingCreateConflictUiState
+import com.example.ui.PendingIncomeStatusUiState
 import com.example.ui.components.FloatingCapsuleBottomBar
 import com.example.ui.components.MainTab
 import com.example.ui.components.StitchIcons
@@ -91,6 +100,10 @@ import com.example.ui.theme.FawateeriThemeExtras
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -114,6 +127,36 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal data class AuthIdentity(
+    val uid: String,
+    val email: String?,
+)
+
+internal data class AuthSessionSnapshot(
+    val identity: AuthIdentity?,
+    val epoch: Long,
+) {
+    val sessionKey: String?
+        get() = identity?.let { "${it.uid}_$epoch" }
+}
+
+/**
+ * Pure Flow-based auth session epoch operator (A12).
+ * Increments [AuthSessionSnapshot.epoch] atomically on EVERY UID transition — including
+ * rapid same-frame `A -> null -> A` or `A -> B` transitions — without relying on Compose SideEffect.
+ */
+internal fun authSessionEpochFlow(
+    authIdentityFlow: Flow<AuthIdentity?>,
+    initialIdentity: AuthIdentity?,
+    initialEpoch: Long = 1L,
+): Flow<AuthSessionSnapshot> {
+    val seed = AuthSessionSnapshot(identity = initialIdentity, epoch = initialEpoch)
+    return authIdentityFlow.runningFold(seed) { prev, next ->
+        val nextEpoch = if (next?.uid != prev.identity?.uid) prev.epoch + 1L else prev.epoch
+        AuthSessionSnapshot(identity = next, epoch = nextEpoch)
+    }
+}
+
 internal sealed interface AppScreen {
     data class Main(val tab: MainTab) : AppScreen
     data class InvoiceEditor(
@@ -133,35 +176,70 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 private fun FawateeriRoot() {
     val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(
-        initialValue = auth.currentUser,
-    )
-    val user = currentUser
-
-    // Scope ViewModel & shell state to the actual auth lifecycle rather than UID alone so
-    // sign-out -> same-UID re-sign-in always starts a clean session while rotation preserves it.
-    var authSessionNonce by rememberSaveable { mutableLongStateOf(1L) }
-    var lastObservedUid by rememberSaveable { mutableStateOf(user?.uid) }
-    val currentUid = user?.uid
-    val effectiveNonce = if (currentUid != lastObservedUid) authSessionNonce + 1L else authSessionNonce
-
-    SideEffect {
-        if (currentUid != lastObservedUid) {
-            authSessionNonce = effectiveNonce
-            lastObservedUid = currentUid
+    val initialIdentity = remember(auth) {
+        auth.currentUser?.let { AuthIdentity(uid = it.uid, email = it.email) }
+    }
+    val authIdentityFlow = remember(auth) {
+        auth.authStateFlow().map { user ->
+            user?.let { AuthIdentity(uid = it.uid, email = it.email) }
         }
     }
-
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        val sessionKey = "${user.uid}_$effectiveNonce"
-        key(sessionKey) {
+    FawateeriSessionRoot(
+        authIdentityFlow = authIdentityFlow,
+        initialIdentity = initialIdentity,
+        unauthenticatedContent = { AuthScreen(onAuthSuccess = {}) },
+        authenticatedContent = { sessionKey, identity ->
             FawateeriAuthenticatedShell(
                 sessionKey = sessionKey,
-                currentUserId = user.uid,
-                userEmail = user.email,
+                currentUserId = identity.uid,
+                userEmail = identity.email,
             )
+        },
+    )
+}
+
+@Composable
+internal fun FawateeriSessionRoot(
+    authIdentityFlow: Flow<AuthIdentity?>,
+    initialIdentity: AuthIdentity?,
+    unauthenticatedContent: @Composable () -> Unit,
+    authenticatedContent: @Composable (sessionKey: String, identity: AuthIdentity) -> Unit,
+) {
+    // Save epoch + last UID across Activity recreation (rotation) so the SAME auth session
+    // keeps its exact sessionKey and ViewModel, while any live UID transition increments epoch immediately.
+    var savedEpoch by rememberSaveable { mutableLongStateOf(1L) }
+    var savedUid by rememberSaveable { mutableStateOf(initialIdentity?.uid) }
+
+    val seedEpoch = remember {
+        if (initialIdentity?.uid != savedUid) {
+            savedEpoch + 1L
+        } else {
+            savedEpoch
+        }
+    }
+    val epochFlow = remember(authIdentityFlow, seedEpoch) {
+        authSessionEpochFlow(
+            authIdentityFlow = authIdentityFlow,
+            initialIdentity = initialIdentity,
+            initialEpoch = seedEpoch,
+        )
+    }
+    val snapshot by epochFlow.collectAsStateWithLifecycle(
+        initialValue = AuthSessionSnapshot(identity = initialIdentity, epoch = seedEpoch),
+    )
+
+    LaunchedEffect(snapshot.epoch, snapshot.identity?.uid) {
+        savedEpoch = snapshot.epoch
+        savedUid = snapshot.identity?.uid
+    }
+
+    val identity = snapshot.identity
+    val sessionKey = snapshot.sessionKey
+    if (identity == null || sessionKey == null) {
+        unauthenticatedContent()
+    } else {
+        key(sessionKey) {
+            authenticatedContent(sessionKey, identity)
         }
     }
 }
@@ -201,9 +279,26 @@ private fun FawateeriAuthenticatedShell(
         }
     }
 
+    // Re-evaluate local day/week/month boundaries on foreground resume and local midnight rollover (A09).
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshTimeBoundary()
+    }
+    LaunchedEffect(sessionKey, viewModel) {
+        while (true) {
+            val waitMs = viewModel.millisUntilNextLocalMidnight()
+            delay(waitMs)
+            viewModel.refreshTimeBoundary()
+        }
+    }
+
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val activeRoute by viewModel.activeRoute.collectAsStateWithLifecycle()
+    val invoiceEditorDraft by viewModel.invoiceEditorDraft.collectAsStateWithLifecycle()
+    val incomeEntryDraft by viewModel.incomeEntryDraft.collectAsStateWithLifecycle()
     val pendingCreateConflict by viewModel.pendingCreateConflict.collectAsStateWithLifecycle()
+    val pendingCreateConflictState by viewModel.pendingCreateConflictState.collectAsStateWithLifecycle()
+    val pendingIncomeStatusState by viewModel.pendingIncomeStatusState.collectAsStateWithLifecycle()
     val snackbarHostState = remember(sessionKey) { SnackbarHostState() }
 
     LaunchedEffect(sessionKey, viewModel) {
@@ -235,6 +330,7 @@ private fun FawateeriAuthenticatedShell(
             viewModel.resolvePendingCreateConflictAsNewInvoice()
         },
         onSaveInvoice = { editingId, snapshot, editBase, onComplete ->
+            val activeDraft = viewModel.invoiceEditorDraft.value
             viewModel.saveInvoice(
                 editingInvoiceId = editingId,
                 title = snapshot.title,
@@ -248,27 +344,109 @@ private fun FawateeriAuthenticatedShell(
                 currencyCode = snapshot.currencyCode,
                 customCurrencyLabel = snapshot.customCurrencyLabel,
                 editBase = editBase,
+                routeOwnerId = activeDraft?.editorRouteId,
+                submittedDraftVersion = activeDraft?.draftVersion ?: 0L,
+                onCommittedReceiptCleanup = { oldCommittedRef, newCommittedRef ->
+                    if (!oldCommittedRef.isNullOrBlank() && oldCommittedRef != newCommittedRef) {
+                        ReceiptAttachmentStore.deleteLocalReceiptIfOwned(
+                            filesDir = context.filesDir,
+                            uid = currentUserId,
+                            rawRef = oldCommittedRef,
+                        )
+                    }
+                },
                 onComplete = onComplete,
             )
         },
         onDeleteInvoice = { invoiceId, editBase, onComplete ->
+            val activeDraft = viewModel.invoiceEditorDraft.value
             viewModel.deleteInvoice(
                 invoiceId = invoiceId,
                 editBase = editBase,
+                routeOwnerId = activeDraft?.editorRouteId,
+                submittedDraftVersion = activeDraft?.draftVersion ?: 0L,
+                onDeletedReceiptCleanup = { committedRef ->
+                    if (!committedRef.isNullOrBlank()) {
+                        ReceiptAttachmentStore.deleteLocalReceiptIfOwned(
+                            filesDir = context.filesDir,
+                            uid = currentUserId,
+                            rawRef = committedRef,
+                        )
+                    }
+                },
                 onComplete = onComplete,
             )
         },
         onSaveIncome = { amount, periodType, cycleLabel, cycleStartLabel, source, onComplete ->
+            val activeIncomeDraft = viewModel.incomeEntryDraft.value
             viewModel.saveIncome(
                 amount = amount,
                 periodType = periodType,
                 cycleLabel = cycleLabel,
                 cycleStartLabel = cycleStartLabel,
                 source = source,
+                recordedAtMs = activeIncomeDraft.intendedRecordedAtMs,
+                routeOwnerId = activeIncomeDraft.incomeRouteId,
+                submittedDraftVersion = activeIncomeDraft.draftVersion,
                 onComplete = onComplete,
             )
         },
-        onDeleteIncome = viewModel::deleteIncome,
+        onDeleteIncome = { incomeId ->
+            viewModel.deleteIncome(incomeId = incomeId)
+        },
+        currentUserId = currentUserId,
+        externalRoute = activeRoute,
+        externalInvoiceDraft = invoiceEditorDraft,
+        externalIncomeDraft = incomeEntryDraft,
+        pendingCreateConflictState = pendingCreateConflictState,
+        pendingIncomeStatusState = pendingIncomeStatusState,
+        onSelectMainTab = viewModel::selectMainTab,
+        onOpenNewInvoice = viewModel::openNewInvoiceEditor,
+        onOpenExistingInvoice = viewModel::openExistingInvoiceEditor,
+        onUpdateInvoiceDraft = { routeId, transform ->
+            viewModel.updateInvoiceEditorDraft(expectedRouteId = routeId, transform = transform)
+        },
+        onBackFromInvoiceEditor = {
+            val draft = viewModel.invoiceEditorDraft.value
+            val hasPendingCreate = viewModel.currentPendingCreateOperation() != null
+            if (draft != null && !hasPendingCreate) {
+                val staged = draft.stagedReceiptRef
+                if (!staged.isNullOrBlank() && staged != draft.committedReceiptRef) {
+                    ReceiptAttachmentStore.deleteLocalReceiptIfOwned(
+                        filesDir = context.filesDir,
+                        uid = currentUserId,
+                        rawRef = staged,
+                    )
+                }
+            }
+            viewModel.navigateBackFromInvoiceEditor()
+        },
+        onOpenConflictedSavedInvoice = { invoiceId ->
+            viewModel.openConflictedSavedInvoice(invoiceId)
+        },
+        onOpenIncomeEntry = viewModel::openIncomeEntry,
+        onUpdateIncomeAmount = viewModel::updateIncomeDraftAmount,
+        onUpdateIncomePeriod = viewModel::updateIncomeDraftPeriod,
+        onBackFromIncomeEntry = viewModel::navigateBackFromIncomeEntry,
+        onRetryPendingIncomePeriodOnly = {
+            viewModel.retryPendingIncomePreferenceOnly()
+        },
+        onResolvePendingIncomeConflict = {
+            viewModel.resolvePendingIncomeConflictAsNew()
+        },
+        onDeleteIncomeTarget = { target ->
+            viewModel.deleteIncome(
+                incomeId = target.incomeId,
+                expectedTarget = target,
+            )
+        },
+        onStageReceiptPhoto = { uri ->
+            ReceiptAttachmentStore.stagePickedImage(context, currentUserId, uri)
+        },
+        onDiscardStagedReceipt = { ref ->
+            ReceiptAttachmentStore.deleteLocalReceiptIfOwned(context.filesDir, currentUserId, ref)
+        },
+        currentTimeMsProvider = viewModel::currentTimeMs,
     )
 }
 
@@ -308,9 +486,33 @@ internal fun FawateeriAuthenticatedShellContent(
         onComplete: () -> Unit,
     ) -> Unit,
     onDeleteIncome: (String) -> Unit,
+    currentUserId: String? = null,
+    externalRoute: AuthenticatedRoute? = null,
+    externalInvoiceDraft: InvoiceEditorDraftState? = null,
+    externalIncomeDraft: IncomeEntryDraftState? = null,
+    pendingCreateConflictState: PendingCreateConflictUiState? = null,
+    pendingIncomeStatusState: PendingIncomeStatusUiState? = null,
+    onSelectMainTab: ((MainTab) -> Unit)? = null,
+    onOpenNewInvoice: (() -> Unit)? = null,
+    onOpenExistingInvoice: ((Invoice) -> Unit)? = null,
+    onUpdateInvoiceDraft: ((String, (InvoiceEditorDraftState) -> InvoiceEditorDraftState) -> Unit)? = null,
+    onBackFromInvoiceEditor: (() -> Unit)? = null,
+    onOpenConflictedSavedInvoice: ((String?) -> Unit)? = null,
+    onOpenIncomeEntry: ((CyclePeriod) -> Unit)? = null,
+    onUpdateIncomeAmount: ((String) -> Unit)? = null,
+    onUpdateIncomePeriod: ((CyclePeriod) -> Unit)? = null,
+    onBackFromIncomeEntry: (() -> Unit)? = null,
+    onRetryPendingIncomePeriodOnly: (() -> Unit)? = null,
+    onResolvePendingIncomeConflict: (() -> Unit)? = null,
+    onDeleteIncomeTarget: ((IncomeDeleteTarget) -> Unit)? = null,
+    onStageReceiptPhoto: ((Uri) -> Result<String>)? = null,
+    onDiscardStagedReceipt: ((String) -> Unit)? = null,
+    currentTimeMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
     val extras = FawateeriThemeExtras.colors
-    var currentScreen by remember(sessionKey) {
+    val useExternalNavigation = externalRoute != null
+
+    var localScreen by remember(sessionKey) {
         mutableStateOf<AppScreen>(AppScreen.Main(MainTab.INVOICES))
     }
     var lastVerifiedDashboardData by remember(sessionKey) {
@@ -326,13 +528,30 @@ internal fun FawateeriAuthenticatedShellContent(
         onDispose { sessionActiveRef.set(false) }
     }
 
+    val effectiveScreen: AppScreen = if (useExternalNavigation) {
+        when (val route = externalRoute!!) {
+            is AuthenticatedRoute.Main -> AppScreen.Main(route.tab)
+            is AuthenticatedRoute.InvoiceEditor -> AppScreen.InvoiceEditor(
+                initialInvoice = externalInvoiceDraft?.initialInvoice,
+                editBase = externalInvoiceDraft?.editBase,
+                sessionNonce = 0L,
+            )
+            is AuthenticatedRoute.IncomeEntry -> AppScreen.IncomeEntry
+        }
+    } else {
+        localScreen
+    }
+
+    val effectiveConflictUiState: PendingCreateConflictUiState? = pendingCreateConflictState
+        ?: pendingCreateConflict?.let { PendingCreateConflictUiState(message = it) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = if (currentScreen is AppScreen.Main) 88.dp else 16.dp),
+                modifier = Modifier.padding(bottom = if (effectiveScreen is AppScreen.Main) 88.dp else 16.dp),
             )
         },
     ) { innerPadding ->
@@ -345,10 +564,12 @@ internal fun FawateeriAuthenticatedShellContent(
         ) {
             val isExpanded = maxWidth >= 600.dp
 
-            when (val screen = currentScreen) {
+            when (val screen = effectiveScreen) {
                 is AppScreen.InvoiceEditor -> {
-                    val capturedBase = screen.editBase
-                    val editorSessionKey = "${sessionKey}_${capturedBase?.invoiceId ?: "new"}_${screen.sessionNonce}"
+                    val capturedBase = externalInvoiceDraft?.editBase ?: screen.editBase
+                    val editorRouteId = externalInvoiceDraft?.editorRouteId
+                    val editorSessionKey = editorRouteId
+                        ?: "${sessionKey}_${capturedBase?.invoiceId ?: "new"}_${screen.sessionNonce}"
                     val syncStatusText = when (uiState) {
                         is FawateeriUiState.Error -> "تعذر التحديث"
                         is FawateeriUiState.Loading -> "جارٍ المزامنة…"
@@ -369,9 +590,21 @@ internal fun FawateeriAuthenticatedShellContent(
                                 .widthIn(max = 600.dp)
                                 .fillMaxHeight(),
                         ) {
-                            if (pendingCreateConflict != null && capturedBase == null) {
+                            if (effectiveConflictUiState != null && capturedBase == null) {
                                 PendingCreateConflictBanner(
-                                    message = pendingCreateConflict,
+                                    conflict = effectiveConflictUiState,
+                                    onOpenSavedInvoice = if (
+                                        effectiveConflictUiState.confirmedExistingInvoiceId != null &&
+                                        onOpenConflictedSavedInvoice != null
+                                    ) {
+                                        {
+                                            onOpenConflictedSavedInvoice(
+                                                effectiveConflictUiState.confirmedExistingInvoiceId
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
                                     onStartNewInvoice = onResolvePendingCreateConflict,
                                 )
                             } else if (syncStatusText != null) {
@@ -383,15 +616,19 @@ internal fun FawateeriAuthenticatedShellContent(
 
                             key(editorSessionKey) {
                                 InvoiceEditorScreen(
-                                    editingInvoice = screen.initialInvoice,
+                                    editingInvoice = externalInvoiceDraft?.initialInvoice ?: screen.initialInvoice,
                                     capturedEditBase = capturedBase,
                                     editorSessionKey = editorSessionKey,
                                     isSaving = isSaving,
                                     onBack = {
-                                        if (capturedBase == null) {
-                                            onClearPendingCreateSession()
+                                        if (useExternalNavigation && onBackFromInvoiceEditor != null) {
+                                            onBackFromInvoiceEditor()
+                                        } else {
+                                            if (capturedBase == null) {
+                                                onClearPendingCreateSession()
+                                            }
+                                            localScreen = AppScreen.Main(MainTab.INVOICES)
                                         }
-                                        currentScreen = AppScreen.Main(MainTab.INVOICES)
                                     },
                                     onSave = { id, snapshot ->
                                         onSaveInvoice(
@@ -399,8 +636,8 @@ internal fun FawateeriAuthenticatedShellContent(
                                             snapshot,
                                             capturedBase,
                                         ) {
-                                            if (sessionActiveRef.get()) {
-                                                currentScreen = AppScreen.Main(MainTab.INVOICES)
+                                            if (!useExternalNavigation && sessionActiveRef.get()) {
+                                                localScreen = AppScreen.Main(MainTab.INVOICES)
                                             }
                                         }
                                     },
@@ -409,12 +646,22 @@ internal fun FawateeriAuthenticatedShellContent(
                                             capturedBase?.invoiceId ?: id,
                                             capturedBase,
                                         ) {
-                                            if (sessionActiveRef.get()) {
-                                                currentScreen = AppScreen.Main(MainTab.INVOICES)
+                                            if (!useExternalNavigation && sessionActiveRef.get()) {
+                                                localScreen = AppScreen.Main(MainTab.INVOICES)
                                             }
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
+                                    externalDraft = externalInvoiceDraft,
+                                    onDraftChanged = if (editorRouteId != null && onUpdateInvoiceDraft != null) {
+                                        { transform -> onUpdateInvoiceDraft(editorRouteId, transform) }
+                                    } else {
+                                        null
+                                    },
+                                    currentUid = currentUserId,
+                                    currentTimeMsProvider = currentTimeMsProvider,
+                                    onStageReceiptPhoto = onStageReceiptPhoto,
+                                    onDiscardStagedReceipt = onDiscardStagedReceipt,
                                 )
                             }
                         }
@@ -463,7 +710,11 @@ internal fun FawateeriAuthenticatedShellContent(
                                     recentIncomes = activeData.allIncomes.reversed(),
                                     isSaving = isSaving,
                                     onBack = {
-                                        currentScreen = AppScreen.Main(MainTab.INVOICES)
+                                        if (useExternalNavigation && onBackFromIncomeEntry != null) {
+                                            onBackFromIncomeEntry()
+                                        } else {
+                                            localScreen = AppScreen.Main(MainTab.INVOICES)
+                                        }
                                     },
                                     onSaveIncome = { amount, periodType, cycleLabel, cycleStartLabel, source ->
                                         onSaveIncome(
@@ -473,13 +724,21 @@ internal fun FawateeriAuthenticatedShellContent(
                                             cycleStartLabel,
                                             source,
                                         ) {
-                                            if (sessionActiveRef.get()) {
-                                                currentScreen = AppScreen.Main(MainTab.INVOICES)
+                                            if (!useExternalNavigation && sessionActiveRef.get()) {
+                                                localScreen = AppScreen.Main(MainTab.INVOICES)
                                             }
                                         }
                                     },
                                     onDeleteIncome = onDeleteIncome,
                                     modifier = Modifier.weight(1f),
+                                    externalDraft = externalIncomeDraft,
+                                    pendingIncomeStatus = pendingIncomeStatusState,
+                                    onAmountChanged = onUpdateIncomeAmount,
+                                    onPeriodChanged = onUpdateIncomePeriod,
+                                    onRetryPeriodOnly = onRetryPendingIncomePeriodOnly,
+                                    onResolveConflictAsNew = onResolvePendingIncomeConflict,
+                                    onDeleteIncomeTarget = onDeleteIncomeTarget,
+                                    currentTimeMsProvider = currentTimeMsProvider,
                                 )
                             }
                         }
@@ -510,8 +769,12 @@ internal fun FawateeriAuthenticatedShellContent(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             FloatingActionButton(
                                                 onClick = {
-                                                    onBeginNewInvoiceSession()
-                                                    currentScreen = AppScreen.InvoiceEditor(initialInvoice = null)
+                                                    if (useExternalNavigation && onOpenNewInvoice != null) {
+                                                        onOpenNewInvoice()
+                                                    } else {
+                                                        onBeginNewInvoiceSession()
+                                                        localScreen = AppScreen.InvoiceEditor(initialInvoice = null)
+                                                    }
                                                 },
                                                 shape = CircleShape,
                                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -529,7 +792,13 @@ internal fun FawateeriAuthenticatedShellContent(
                                     ) {
                                         NavigationRailItem(
                                             selected = screen.tab == MainTab.INVOICES,
-                                            onClick = { currentScreen = AppScreen.Main(MainTab.INVOICES) },
+                                            onClick = {
+                                                if (useExternalNavigation && onSelectMainTab != null) {
+                                                    onSelectMainTab(MainTab.INVOICES)
+                                                } else {
+                                                    localScreen = AppScreen.Main(MainTab.INVOICES)
+                                                }
+                                            },
                                             icon = {
                                                 Icon(
                                                     imageVector = StitchIcons.ReceiptLong,
@@ -548,7 +817,13 @@ internal fun FawateeriAuthenticatedShellContent(
                                         )
                                         NavigationRailItem(
                                             selected = screen.tab == MainTab.ANALYTICS,
-                                            onClick = { currentScreen = AppScreen.Main(MainTab.ANALYTICS) },
+                                            onClick = {
+                                                if (useExternalNavigation && onSelectMainTab != null) {
+                                                    onSelectMainTab(MainTab.ANALYTICS)
+                                                } else {
+                                                    localScreen = AppScreen.Main(MainTab.ANALYTICS)
+                                                }
+                                            },
                                             icon = {
                                                 Icon(
                                                     imageVector = StitchIcons.BarChart,
@@ -601,13 +876,21 @@ internal fun FawateeriAuthenticatedShellContent(
                                                     onPeriodSelected = onPeriodSelected,
                                                     onSortOrderChanged = onSortOrderChanged,
                                                     onInvoiceClick = { invoice ->
-                                                        currentScreen = AppScreen.InvoiceEditor(
-                                                            initialInvoice = invoice,
-                                                            editBase = invoice.toEditBase(),
-                                                        )
+                                                        if (useExternalNavigation && onOpenExistingInvoice != null) {
+                                                            onOpenExistingInvoice(invoice)
+                                                        } else {
+                                                            localScreen = AppScreen.InvoiceEditor(
+                                                                initialInvoice = invoice,
+                                                                editBase = invoice.toEditBase(),
+                                                            )
+                                                        }
                                                     },
                                                     onAddIncomeClick = {
-                                                        currentScreen = AppScreen.IncomeEntry
+                                                        if (useExternalNavigation && onOpenIncomeEntry != null) {
+                                                            onOpenIncomeEntry(data.selectedPeriod)
+                                                        } else {
+                                                            localScreen = AppScreen.IncomeEntry
+                                                        }
                                                     },
                                                     onSignOutClick = onSignOut,
                                                 )
@@ -616,7 +899,11 @@ internal fun FawateeriAuthenticatedShellContent(
                                                     data = data,
                                                     onPeriodSelected = onPeriodSelected,
                                                     onBackToInvoices = {
-                                                        currentScreen = AppScreen.Main(MainTab.INVOICES)
+                                                        if (useExternalNavigation && onSelectMainTab != null) {
+                                                            onSelectMainTab(MainTab.INVOICES)
+                                                        } else {
+                                                            localScreen = AppScreen.Main(MainTab.INVOICES)
+                                                        }
                                                     },
                                                 )
                                             }
@@ -625,11 +912,19 @@ internal fun FawateeriAuthenticatedShellContent(
                                                 FloatingCapsuleBottomBar(
                                                     selectedTab = screen.tab,
                                                     onSelectTab = { nextTab ->
-                                                        currentScreen = AppScreen.Main(nextTab)
+                                                        if (useExternalNavigation && onSelectMainTab != null) {
+                                                            onSelectMainTab(nextTab)
+                                                        } else {
+                                                            localScreen = AppScreen.Main(nextTab)
+                                                        }
                                                     },
                                                     onAddInvoiceClick = {
-                                                        onBeginNewInvoiceSession()
-                                                        currentScreen = AppScreen.InvoiceEditor(initialInvoice = null)
+                                                        if (useExternalNavigation && onOpenNewInvoice != null) {
+                                                            onOpenNewInvoice()
+                                                        } else {
+                                                            onBeginNewInvoiceSession()
+                                                            localScreen = AppScreen.InvoiceEditor(initialInvoice = null)
+                                                        }
                                                     },
                                                     modifier = Modifier.align(Alignment.BottomCenter),
                                                 )
@@ -755,7 +1050,8 @@ private fun CompactSyncStatusBanner(
 
 @Composable
 private fun PendingCreateConflictBanner(
-    message: String,
+    conflict: PendingCreateConflictUiState,
+    onOpenSavedInvoice: (() -> Unit)?,
     onStartNewInvoice: () -> Unit,
 ) {
     val extras = FawateeriThemeExtras.colors
@@ -767,34 +1063,51 @@ private fun PendingCreateConflictBanner(
             .padding(horizontal = 20.dp, vertical = 6.dp)
             .testTag("pending_create_conflict_banner"),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = message,
+                text = conflict.message,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("pending_create_conflict_text"),
+                modifier = Modifier.testTag("pending_create_conflict_text"),
             )
-            TextButton(
-                onClick = onStartNewInvoice,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("resolve_create_conflict_button"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "فاتورة جديدة",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                if (onOpenSavedInvoice != null) {
+                    TextButton(
+                        onClick = onOpenSavedInvoice,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_saved_conflict_invoice_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.conflict_open_saved_invoice),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onStartNewInvoice,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("resolve_create_conflict_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.conflict_start_new_invoice),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }

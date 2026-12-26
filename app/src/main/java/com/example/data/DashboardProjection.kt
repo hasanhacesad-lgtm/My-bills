@@ -129,28 +129,29 @@ object DashboardProjection {
         val tryInvoices = invoices.filter { it.isTryCurrency() }
         val nonTryInvoices = invoices.filterNot { it.isTryCurrency() }
 
-        // Independent calendar window summaries in device timezone (TRY only)
+        // Independent calendar window summaries in device timezone (TRY only), strictly bounded <= nowMs (A09)
         val startToday = FawateeriFormatters.startOfTodayMs(nowMs, timeZone)
-        val endToday = FawateeriFormatters.startOfNextDayMs(nowMs, timeZone)
         val startWeek = FawateeriFormatters.startOfWeekMs(nowMs, timeZone)
         val startMonth = FawateeriFormatters.startOfMonthMs(nowMs, timeZone)
 
         val todayExpensesMinor = sumInvoicesMinor(
-            tryInvoices.filter { it.invoiceDateMs in startToday until endToday }
+            tryInvoices.filter { it.invoiceDateMs in startToday..nowMs }
         )
         val weekExpensesMinor = sumInvoicesMinor(
-            tryInvoices.filter { it.invoiceDateMs >= startWeek && it.invoiceDateMs <= nowMs }
+            tryInvoices.filter { it.invoiceDateMs in startWeek..nowMs }
         )
         val monthExpensesMinor = sumInvoicesMinor(
-            tryInvoices.filter { it.invoiceDateMs >= startMonth && it.invoiceDateMs <= nowMs }
+            tryInvoices.filter { it.invoiceDateMs in startMonth..nowMs }
         )
 
-        // Separate non-TRY subtotals (never converted or summed across currencies)
-        val otherCurrencyTotals = aggregateForeignCurrencies(nonTryInvoices)
+        // Separate non-TRY subtotals up to evaluation instant (never converted or summed across currencies)
+        val otherCurrencyTotals = aggregateForeignCurrencies(
+            nonTryInvoices.filter { it.invoiceDateMs <= nowMs }
+        )
 
-        // Same-period incomes ordered chronologically
+        // Same-period incomes ordered chronologically; only records <= nowMs can start an active cycle (A09)
         val periodIncomesAsc = incomes
-            .filter { it.parsedPeriod() == period }
+            .filter { it.parsedPeriod() == period && it.recordedAtMs <= nowMs }
             .sortedWith(compareBy<IncomeRecord> { it.recordedAtMs }.thenBy { it.id })
 
         val activeIncome = periodIncomesAsc.lastOrNull()
@@ -159,7 +160,7 @@ object DashboardProjection {
         val cycleIncomeMinor = activeIncome?.let { toMinorSafe(it.amount) } ?: 0L
 
         val activeCycleTryInvoices = if (cycleStartMs != null) {
-            tryInvoices.filter { it.invoiceDateMs >= cycleStartMs }
+            tryInvoices.filter { it.invoiceDateMs in cycleStartMs..nowMs }
         } else {
             emptyList()
         }
@@ -320,8 +321,8 @@ object DashboardProjection {
         val currentStartMs = activeIncome?.recordedAtMs
             ?: if (period == CyclePeriod.MONTHLY) startMonth else startWeek
 
-        val currentInvoices = tryInvoices.filter { it.invoiceDateMs >= currentStartMs }
-        val currentNonTry = nonTryInvoices.filter { it.invoiceDateMs >= currentStartMs }
+        val currentInvoices = tryInvoices.filter { it.invoiceDateMs in currentStartMs..nowMs }
+        val currentNonTry = nonTryInvoices.filter { it.invoiceDateMs in currentStartMs..nowMs }
 
         val elapsedMs = (nowMs - currentStartMs).coerceAtLeast(1L)
         val previousIncome = if (periodIncomesAsc.size >= 2) {
@@ -489,15 +490,17 @@ object DashboardProjection {
             windowIncomes.mapIndexed { idx, rec ->
                 val start = rec.recordedAtMs
                 val isLast = idx == windowIncomes.lastIndex
-                val endExclusive = if (isLast) {
-                    Long.MAX_VALUE
+                val cycleSum = if (isLast) {
+                    sumInvoicesMinor(
+                        tryInvoices.filter { it.invoiceDateMs in start..nowMs }
+                    )
                 } else {
                     val fullCycleEnd = windowIncomes[idx + 1].recordedAtMs
-                    minOf(fullCycleEnd, saturatingElapsedEnd(start, elapsedMs))
+                    val endExclusive = minOf(fullCycleEnd, saturatingElapsedEnd(start, elapsedMs))
+                    sumInvoicesMinor(
+                        tryInvoices.filter { it.invoiceDateMs >= start && it.invoiceDateMs < endExclusive }
+                    )
                 }
-                val cycleSum = sumInvoicesMinor(
-                    tryInvoices.filter { it.invoiceDateMs >= start && it.invoiceDateMs < endExclusive }
-                )
                 SpendingTrendPoint(
                     label = rec.cycleLabel.trim().ifEmpty {
                         FawateeriFormatters.formatArabicDayMonth(rec.recordedAtMs, timeZone)

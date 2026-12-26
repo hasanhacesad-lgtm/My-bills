@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -50,14 +52,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CyclePeriod
 import com.example.data.FawateeriFormatters
+import com.example.data.IncomeDeleteTarget
 import com.example.data.IncomeRecord
 import com.example.data.InvoiceDraftLogic
 import com.example.data.MoneyParseResult
+import com.example.ui.IncomeEntryDraftState
+import com.example.ui.PendingIncomeStatusUiState
 import com.example.ui.components.CircularHeaderIconButton
 import com.example.ui.components.LtrCurrencyValue
 import com.example.ui.components.SpendingMetricColumn
@@ -84,17 +90,31 @@ fun IncomeEntryScreen(
     ) -> Unit,
     onDeleteIncome: (String) -> Unit,
     modifier: Modifier = Modifier,
+    externalDraft: IncomeEntryDraftState? = null,
+    pendingIncomeStatus: PendingIncomeStatusUiState? = null,
+    onAmountChanged: ((String) -> Unit)? = null,
+    onPeriodChanged: ((CyclePeriod) -> Unit)? = null,
+    onRetryPeriodOnly: (() -> Unit)? = null,
+    onResolveConflictAsNew: (() -> Unit)? = null,
+    onDeleteIncomeTarget: ((IncomeDeleteTarget) -> Unit)? = null,
+    currentTimeMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
     BackHandler(onBack = onBack)
 
     val extras = FawateeriThemeExtras.colors
-    val nowMs = remember { System.currentTimeMillis() }
-    val todayFullArabic = remember(nowMs) { FawateeriFormatters.formatArabicFullDate(nowMs) }
-    val todayShortArabic = remember(nowMs) { FawateeriFormatters.formatArabicDayMonth(nowMs) }
+    // Evaluate current date fresh (never freeze a stale yesterday timestamp across midnight)
+    // while honoring intendedRecordedAtMs when retrying an existing pending income operation (A04/A09).
+    val displayNowMs = externalDraft?.intendedRecordedAtMs ?: currentTimeMsProvider()
+    val todayFullArabic = FawateeriFormatters.formatArabicFullDate(displayNowMs)
+    val todayShortArabic = FawateeriFormatters.formatArabicDayMonth(displayNowMs)
 
-    var period by rememberSaveable { mutableStateOf(initialPeriod) }
-    var amountText by rememberSaveable { mutableStateOf("") }
+    var localPeriod by rememberSaveable { mutableStateOf(initialPeriod) }
+    var localAmountText by rememberSaveable { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteRecord by remember { mutableStateOf<IncomeRecord?>(null) }
+
+    val period = externalDraft?.period ?: localPeriod
+    val amountText = externalDraft?.amountText ?: localAmountText
 
     val parsedMinor = (InvoiceDraftLogic.parsePositiveMoneyMinor(amountText) as? MoneyParseResult.Valid)
         ?.minorUnits ?: 0L
@@ -137,6 +157,67 @@ fun IncomeEntryScreen(
                 onClick = onBack,
                 testTag = "income_back_button",
             )
+        }
+
+        if (pendingIncomeStatus != null) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = extras.surfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pending_income_status_banner"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = pendingIncomeStatus.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("pending_income_status_text"),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (pendingIncomeStatus.canRetryPreferenceOnly && onRetryPeriodOnly != null) {
+                            TextButton(
+                                onClick = onRetryPeriodOnly,
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("retry_income_period_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.income_retry_period_action),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        if (pendingIncomeStatus.canStartNewIncome && onResolveConflictAsNew != null) {
+                            TextButton(
+                                onClick = onResolveConflictAsNew,
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("resolve_income_conflict_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.income_start_new_action),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Dark Obsidian Live Preview Balance Card matching Stitch income-entry/code.html
@@ -187,7 +268,7 @@ fun IncomeEntryScreen(
 
                 LtrCurrencyValue(
                     symbol = "\u20BA",
-                    value = FawateeriFormatters.formatWholeMinor(parsedMinor),
+                    value = FawateeriFormatters.formatExactMinor(parsedMinor),
                     symbolStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     symbolColor = extras.muted,
                     valueStyle = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
@@ -207,7 +288,7 @@ fun IncomeEntryScreen(
                         )
                         LtrCurrencyValue(
                             symbol = "\u20BA",
-                            value = FawateeriFormatters.formatWholeMinor(parsedMinor),
+                            value = FawateeriFormatters.formatExactMinor(parsedMinor),
                             symbolStyle = MaterialTheme.typography.bodySmall,
                             symbolColor = extras.muted,
                             valueStyle = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
@@ -326,9 +407,16 @@ fun IncomeEntryScreen(
                                     BasicTextField(
                                         value = amountText,
                                         onValueChange = { raw ->
-                                            amountText = raw.take(14)
+                                            if (isSaving) return@BasicTextField
+                                            val bounded = raw.take(14)
+                                            if (onAmountChanged != null) {
+                                                onAmountChanged(bounded)
+                                            } else {
+                                                localAmountText = bounded
+                                            }
                                             validationError = null
                                         },
+                                        enabled = !isSaving,
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         textStyle = MaterialTheme.typography.headlineLarge.copy(
@@ -367,14 +455,28 @@ fun IncomeEntryScreen(
                             IncomePeriodOption(
                                 label = stringResource(R.string.period_weekly),
                                 selected = period == CyclePeriod.WEEKLY,
-                                onClick = { period = CyclePeriod.WEEKLY },
+                                enabled = !isSaving,
+                                onClick = {
+                                    if (onPeriodChanged != null) {
+                                        onPeriodChanged(CyclePeriod.WEEKLY)
+                                    } else {
+                                        localPeriod = CyclePeriod.WEEKLY
+                                    }
+                                },
                                 tag = "income_entry_period_weekly",
                                 modifier = Modifier.weight(1f),
                             )
                             IncomePeriodOption(
                                 label = stringResource(R.string.period_monthly),
                                 selected = period == CyclePeriod.MONTHLY,
-                                onClick = { period = CyclePeriod.MONTHLY },
+                                enabled = !isSaving,
+                                onClick = {
+                                    if (onPeriodChanged != null) {
+                                        onPeriodChanged(CyclePeriod.MONTHLY)
+                                    } else {
+                                        localPeriod = CyclePeriod.MONTHLY
+                                    }
+                                },
                                 tag = "income_entry_period_monthly",
                                 modifier = Modifier.weight(1f),
                             )
@@ -413,23 +515,26 @@ fun IncomeEntryScreen(
                 // Primary Confirm & Start Cycle CTA (#0D0D0D pill + #FF4F1F check_circle + white label)
                 Button(
                     onClick = {
+                        if (isSaving) return@Button
                         when (val res = InvoiceDraftLogic.parsePositiveMoneyMinor(amountText)) {
                             is MoneyParseResult.Invalid -> {
                                 validationError = res.message
                             }
                             is MoneyParseResult.Valid -> {
                                 validationError = null
+                                val submitNowMs = externalDraft?.intendedRecordedAtMs ?: currentTimeMsProvider()
+                                val submitShortArabic = FawateeriFormatters.formatArabicDayMonth(submitNowMs)
                                 val finalAmount = InvoiceDraftLogic.minorUnitsToDouble(res.minorUnits)
                                 val label = if (period == CyclePeriod.MONTHLY) {
-                                    FawateeriFormatters.currentArabicMonthName(nowMs)
+                                    FawateeriFormatters.currentArabicMonthName(submitNowMs)
                                 } else {
-                                    todayShortArabic
+                                    submitShortArabic
                                 }
                                 onSaveIncome(
                                     finalAmount,
                                     period,
                                     label,
-                                    todayShortArabic,
+                                    submitShortArabic,
                                     null,
                                 )
                             }
@@ -475,7 +580,7 @@ fun IncomeEntryScreen(
             }
         }
 
-        // Recorded Incomes for Selected Period (preserves delete capability for real records)
+        // Recorded Incomes for Selected Period (preserves delete capability with explicit confirmation dialog)
         val filteredRecords = recentIncomes.filter { it.parsedPeriod() == period }
         if (filteredRecords.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -520,19 +625,24 @@ fun IncomeEntryScreen(
                             ) {
                                 LtrCurrencyValue(
                                     symbol = "\u20BA",
-                                    value = FawateeriFormatters.formatWholeAmount(record.amount),
+                                    value = FawateeriFormatters.formatExactAmount(record.amount),
                                     symbolStyle = MaterialTheme.typography.labelMedium,
                                     symbolColor = extras.charcoal,
                                     valueStyle = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                                     valueColor = MaterialTheme.colorScheme.onSurface,
                                 )
                                 IconButton(
-                                    onClick = { onDeleteIncome(record.id) },
+                                    onClick = {
+                                        if (!isSaving) {
+                                            pendingDeleteRecord = record
+                                        }
+                                    },
+                                    enabled = !isSaving,
                                     modifier = Modifier.testTag("delete_income_${record.id}"),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = stringResource(R.string.editor_delete),
+                                        contentDescription = stringResource(R.string.income_delete_action),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -546,12 +656,73 @@ fun IncomeEntryScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
     }
+
+    val recordToDelete = pendingDeleteRecord
+    if (recordToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRecord = null },
+            containerColor = extras.surfacePure,
+            modifier = Modifier.testTag("income_delete_confirm_dialog"),
+            title = { Text(stringResource(R.string.income_delete_title)) },
+            text = {
+                Text(
+                    buildLiraFallbackString(
+                        stringResource(
+                            R.string.income_delete_confirm_body,
+                            recordToDelete.cycleLabel,
+                            FawateeriFormatters.formatExactAmount(recordToDelete.amount),
+                        )
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isSaving) return@TextButton
+                        val target = recordToDelete
+                        pendingDeleteRecord = null
+                        val minor = InvoiceDraftLogic.doubleToExactMinorUnitsStrict(target.amount)
+                            ?: InvoiceDraftLogic.doubleToMinorUnits(target.amount)
+                            ?: 0L
+                        val deleteTarget = IncomeDeleteTarget(
+                            incomeId = target.id,
+                            amountMinor = minor,
+                            periodType = target.parsedPeriod(),
+                            recordedAtMs = target.recordedAtMs,
+                            cycleLabel = target.cycleLabel,
+                        )
+                        if (onDeleteIncomeTarget != null) {
+                            onDeleteIncomeTarget(deleteTarget)
+                        } else {
+                            onDeleteIncome(target.id)
+                        }
+                    },
+                    enabled = !isSaving,
+                    modifier = Modifier.testTag("income_confirm_delete_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.income_delete_action),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteRecord = null },
+                    modifier = Modifier.testTag("income_cancel_delete_button"),
+                ) {
+                    Text(stringResource(R.string.editor_cancel_cd))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun IncomePeriodOption(
     label: String,
     selected: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
     tag: String,
     modifier: Modifier = Modifier,
@@ -562,7 +733,7 @@ private fun IncomePeriodOption(
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(if (selected) extras.navSurface else Color.Transparent)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center,

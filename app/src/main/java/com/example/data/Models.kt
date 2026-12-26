@@ -14,6 +14,9 @@ enum class CyclePeriod(val wireValue: String) {
     companion object {
         fun fromWire(raw: String?): CyclePeriod =
             entries.firstOrNull { it.wireValue == raw } ?: MONTHLY
+
+        fun fromWireStrict(raw: String?): CyclePeriod? =
+            entries.firstOrNull { it.wireValue == raw }
     }
 }
 
@@ -102,6 +105,7 @@ data class InvoiceObservation(
         isStaleUpdating -> StreamCoverageState.REFRESHING_STALE
         else -> StreamCoverageState.PENDING_INITIAL
     },
+    val transientSyncWarning: String? = null,
 )
 
 /**
@@ -110,6 +114,7 @@ data class InvoiceObservation(
 data class IncomeObservation(
     val incomes: List<IncomeRecord>,
     val coverageState: StreamCoverageState = StreamCoverageState.CONFIRMED,
+    val transientSyncWarning: String? = null,
 )
 
 /**
@@ -120,6 +125,7 @@ data class IncomeObservation(
 data class ProfileObservation(
     val profile: UserProfile?,
     val coverageState: StreamCoverageState = StreamCoverageState.CONFIRMED,
+    val transientSyncWarning: String? = null,
 )
 
 /**
@@ -165,14 +171,65 @@ data class PendingCreateOperation(
     val pendingInvoiceId: String,
     val submittedIntent: NormalizedInvoiceCreateIntent,
     val status: PendingCreateStatus,
+    val confirmedExistingInvoiceId: String? = null,
+    val confirmedAbsentModifiedDraft: Boolean = false,
+)
+
+/**
+ * Transient normalized income create intent captured for exact stable-ID retry reconciliation.
+ * Never persisted to Firestore; wire fields remain unchanged.
+ */
+data class NormalizedIncomeCreateIntent(
+    val amountMinor: Long,
+    val periodType: CyclePeriod,
+    val cycleLabel: String,
+    val cycleStartLabel: String,
+    val source: String?,
+    val recordedAtMs: Long,
+)
+
+enum class PendingIncomeStatus {
+    IN_FLIGHT,
+    AMBIGUOUS,
+    INCOME_CONFIRMED_PREF_FAILED,
+    CONFLICT_CONFIRMED,
+}
+
+data class PendingIncomeOperation(
+    val pendingIncomeId: String,
+    val submittedIntent: NormalizedIncomeCreateIntent,
+    val status: PendingIncomeStatus,
+)
+
+sealed interface IncomeSaveOutcome {
+    data class FullSuccess(val incomeId: String) : IncomeSaveOutcome
+    data class IncomeSavedPeriodUpdateFailed(
+        val incomeId: String,
+        val periodType: CyclePeriod,
+        val cause: Throwable? = null,
+    ) : IncomeSaveOutcome
+}
+
+data class IncomeDeleteTarget(
+    val incomeId: String,
+    val amountMinor: Long,
+    val periodType: CyclePeriod,
+    val recordedAtMs: Long,
+    val cycleLabel: String,
 )
 
 class InvoiceConflictException(
     message: String,
+    val existingInvoiceId: String? = null,
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
 
 class InvoiceAuthoritativeReadException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+class TransientSyncException(
     message: String,
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
@@ -182,6 +239,12 @@ class InvoiceDataIntegrityException(
     val reason: String,
     cause: Throwable? = null,
 ) : IllegalStateException("Invoice data integrity error (${invoiceId ?: "collection"}): $reason", cause)
+
+class IncomeDataIntegrityException(
+    val recordId: String?,
+    val reason: String,
+    cause: Throwable? = null,
+) : IllegalStateException("Income/profile data integrity error (${recordId ?: "collection"}): $reason", cause)
 
 class InvoiceArithmeticOverflowException(
     message: String,

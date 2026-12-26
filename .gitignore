@@ -18,3 +18,8 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+app/google-services.json
+google-services.json
+*.jks
+*.keystore
+*.p12

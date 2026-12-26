@@ -610,4 +610,41 @@ class InvoiceV2EmulatorIntegrationTest {
         assertEquals(1L, upgradedParent.getLong("revision"))
         assertEquals("ACTIVE", upgradedParent.getString("state"))
     }
+
+    @Test
+    fun historicalGuestTransferIncome_preservesTargetAccountSelectedPeriod() = runBlocking {
+        val suffix = System.currentTimeMillis() + 404L
+        val aliceResult = auth.createUserWithEmailAndPassword("alice_hist_$suffix@demo.local", "DemoPass123!").await()
+        val aliceUid = requireNotNull(aliceResult.user?.uid)
+
+        // Active account preference is WEEKLY
+        val periodRes = repository.updateSelectedPeriod(aliceUid, CyclePeriod.WEEKLY)
+        assertTrue(periodRes.isSuccess)
+
+        // Transfer an older historical MONTHLY Guest income without overwriting selectedPeriod
+        val historicalId = "tr_inc_hist_$suffix"
+        val historicalTs = 1_730_000_000_000L
+        val histRes = repository.addHistoricalIncomeOnly(
+            userId = aliceUid,
+            amount = 1000.0,
+            periodType = CyclePeriod.MONTHLY,
+            cycleLabel = "دورة تاريخية",
+            cycleStartLabel = "1 تشرين الثاني",
+            source = "ضيف",
+            recordedAtMs = historicalTs,
+            pendingIncomeId = historicalId,
+        )
+        assertTrue("Historical income write failed: ${histRes.exceptionOrNull()}", histRes.isSuccess)
+
+        // Verify income exists AND target account selectedPeriod remains WEEKLY
+        val incomeDoc = firestore.collection("users").document(aliceUid)
+            .collection("incomes").document(historicalId).get(Source.SERVER).await()
+        assertTrue(incomeDoc.exists())
+        assertEquals(1000.0, incomeDoc.getDouble("amount") ?: 0.0, 0.001)
+        assertEquals("MONTHLY", incomeDoc.getString("periodType"))
+
+        val profileDoc = firestore.collection("users").document(aliceUid)
+            .get(Source.SERVER).await()
+        assertEquals("WEEKLY", profileDoc.getString("selectedPeriod"))
+    }
 }

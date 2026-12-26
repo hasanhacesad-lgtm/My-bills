@@ -1,0 +1,1164 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "ad34fdcaccfb08a340c14a83362c78cb",
+    "entities": [
+      {
+        "tableName": "app_workspace_choice",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`singletonId` INTEGER NOT NULL, `activeMode` TEXT NOT NULL, `guestWorkspaceId` TEXT NOT NULL, `lastAccountUid` TEXT, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`singletonId`))",
+        "fields": [
+          {
+            "fieldPath": "singletonId",
+            "columnName": "singletonId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "activeMode",
+            "columnName": "activeMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "guestWorkspaceId",
+            "columnName": "guestWorkspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAccountUid",
+            "columnName": "lastAccountUid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "singletonId"
+          ]
+        }
+      },
+      {
+        "tableName": "local_workspaces",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workspaceId` TEXT NOT NULL, `workspaceType` TEXT NOT NULL, `accountUid` TEXT, `selectedPeriod` TEXT NOT NULL, `seededDefaults` INTEGER NOT NULL, `cloudCoverageState` TEXT NOT NULL, `lastConfirmedSyncMs` INTEGER, `localGeneration` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workspaceId`))",
+        "fields": [
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workspaceType",
+            "columnName": "workspaceType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountUid",
+            "columnName": "accountUid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "selectedPeriod",
+            "columnName": "selectedPeriod",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seededDefaults",
+            "columnName": "seededDefaults",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cloudCoverageState",
+            "columnName": "cloudCoverageState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastConfirmedSyncMs",
+            "columnName": "lastConfirmedSyncMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "localGeneration",
+            "columnName": "localGeneration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workspaceId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_workspaces_accountUid",
+            "unique": true,
+            "columnNames": [
+              "accountUid"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_local_workspaces_accountUid` ON `${TABLE_NAME}` (`accountUid`)"
+          },
+          {
+            "name": "index_local_workspaces_workspaceType",
+            "unique": false,
+            "columnNames": [
+              "workspaceType"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_workspaces_workspaceType` ON `${TABLE_NAME}` (`workspaceType`)"
+          }
+        ]
+      },
+      {
+        "tableName": "local_invoices",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workspaceId` TEXT NOT NULL, `invoiceId` TEXT NOT NULL, `title` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `categoriesJson` TEXT NOT NULL, `currencyCode` TEXT NOT NULL, `customCurrencyLabel` TEXT, `invoiceDateMs` INTEGER NOT NULL, `notes` TEXT, `hasReceiptPhoto` INTEGER NOT NULL, `receiptRef` TEXT, `storageFormat` TEXT NOT NULL, `schemaVersion` INTEGER, `remoteRevision` INTEGER, `remoteItemCount` INTEGER, `legacyFingerprint` TEXT, `createdAtSeconds` INTEGER, `createdAtNanos` INTEGER, `updatedAtMs` INTEGER NOT NULL, `localGeneration` INTEGER NOT NULL, `deletedLocally` INTEGER NOT NULL, `remoteDeletedTombstone` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `conflictMessage` TEXT, PRIMARY KEY(`workspaceId`, `invoiceId`), FOREIGN KEY(`workspaceId`) REFERENCES `local_workspaces`(`workspaceId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "invoiceId",
+            "columnName": "invoiceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountMinor",
+            "columnName": "amountMinor",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "categoriesJson",
+            "columnName": "categoriesJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currencyCode",
+            "columnName": "currencyCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customCurrencyLabel",
+            "columnName": "customCurrencyLabel",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "invoiceDateMs",
+            "columnName": "invoiceDateMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notes",
+            "columnName": "notes",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hasReceiptPhoto",
+            "columnName": "hasReceiptPhoto",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receiptRef",
+            "columnName": "receiptRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "storageFormat",
+            "columnName": "storageFormat",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "schemaVersion",
+            "columnName": "schemaVersion",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "remoteRevision",
+            "columnName": "remoteRevision",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "remoteItemCount",
+            "columnName": "remoteItemCount",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "legacyFingerprint",
+            "columnName": "legacyFingerprint",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtSeconds",
+            "columnName": "createdAtSeconds",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtNanos",
+            "columnName": "createdAtNanos",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localGeneration",
+            "columnName": "localGeneration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedLocally",
+            "columnName": "deletedLocally",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remoteDeletedTombstone",
+            "columnName": "remoteDeletedTombstone",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncStatus",
+            "columnName": "syncStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conflictMessage",
+            "columnName": "conflictMessage",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workspaceId",
+            "invoiceId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_invoices_workspaceId_invoiceDateMs_invoiceId",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "invoiceDateMs",
+              "invoiceId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_invoices_workspaceId_invoiceDateMs_invoiceId` ON `${TABLE_NAME}` (`workspaceId`, `invoiceDateMs`, `invoiceId`)"
+          },
+          {
+            "name": "index_local_invoices_workspaceId_syncStatus",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "syncStatus"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_invoices_workspaceId_syncStatus` ON `${TABLE_NAME}` (`workspaceId`, `syncStatus`)"
+          },
+          {
+            "name": "index_local_invoices_workspaceId_deletedLocally",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "deletedLocally"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_invoices_workspaceId_deletedLocally` ON `${TABLE_NAME}` (`workspaceId`, `deletedLocally`)"
+          },
+          {
+            "name": "index_local_invoices_workspaceId_receiptRef",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "receiptRef"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_invoices_workspaceId_receiptRef` ON `${TABLE_NAME}` (`workspaceId`, `receiptRef`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_workspaces",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "workspaceId"
+            ],
+            "referencedColumns": [
+              "workspaceId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_invoice_line_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workspaceId` TEXT NOT NULL, `invoiceId` TEXT NOT NULL, `slot` INTEGER NOT NULL, `name` TEXT NOT NULL, `category` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `unitPriceMinor` INTEGER NOT NULL, `lineTotalMinor` INTEGER NOT NULL, PRIMARY KEY(`workspaceId`, `invoiceId`, `slot`), FOREIGN KEY(`workspaceId`, `invoiceId`) REFERENCES `local_invoices`(`workspaceId`, `invoiceId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "invoiceId",
+            "columnName": "invoiceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slot",
+            "columnName": "slot",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quantity",
+            "columnName": "quantity",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "unitPriceMinor",
+            "columnName": "unitPriceMinor",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lineTotalMinor",
+            "columnName": "lineTotalMinor",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workspaceId",
+            "invoiceId",
+            "slot"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_invoice_line_items_workspaceId_invoiceId_slot",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "invoiceId",
+              "slot"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_invoice_line_items_workspaceId_invoiceId_slot` ON `${TABLE_NAME}` (`workspaceId`, `invoiceId`, `slot`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_invoices",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "workspaceId",
+              "invoiceId"
+            ],
+            "referencedColumns": [
+              "workspaceId",
+              "invoiceId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_incomes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workspaceId` TEXT NOT NULL, `incomeId` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL, `periodType` TEXT NOT NULL, `cycleLabel` TEXT NOT NULL, `cycleStartLabel` TEXT NOT NULL, `source` TEXT, `recordedAtMs` INTEGER NOT NULL, `createdAtSeconds` INTEGER, `createdAtNanos` INTEGER, `updatedAtMs` INTEGER NOT NULL, `localGeneration` INTEGER NOT NULL, `deletedLocally` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, `conflictMessage` TEXT, PRIMARY KEY(`workspaceId`, `incomeId`), FOREIGN KEY(`workspaceId`) REFERENCES `local_workspaces`(`workspaceId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "incomeId",
+            "columnName": "incomeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountMinor",
+            "columnName": "amountMinor",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodType",
+            "columnName": "periodType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cycleLabel",
+            "columnName": "cycleLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cycleStartLabel",
+            "columnName": "cycleStartLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "recordedAtMs",
+            "columnName": "recordedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtSeconds",
+            "columnName": "createdAtSeconds",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtNanos",
+            "columnName": "createdAtNanos",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localGeneration",
+            "columnName": "localGeneration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedLocally",
+            "columnName": "deletedLocally",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncStatus",
+            "columnName": "syncStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conflictMessage",
+            "columnName": "conflictMessage",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workspaceId",
+            "incomeId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_incomes_workspaceId_recordedAtMs_incomeId",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "recordedAtMs",
+              "incomeId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_incomes_workspaceId_recordedAtMs_incomeId` ON `${TABLE_NAME}` (`workspaceId`, `recordedAtMs`, `incomeId`)"
+          },
+          {
+            "name": "index_local_incomes_workspaceId_syncStatus",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "syncStatus"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_incomes_workspaceId_syncStatus` ON `${TABLE_NAME}` (`workspaceId`, `syncStatus`)"
+          },
+          {
+            "name": "index_local_incomes_workspaceId_deletedLocally",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "deletedLocally"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_incomes_workspaceId_deletedLocally` ON `${TABLE_NAME}` (`workspaceId`, `deletedLocally`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_workspaces",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "workspaceId"
+            ],
+            "referencedColumns": [
+              "workspaceId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_receipts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workspaceId` TEXT NOT NULL, `receiptRef` TEXT NOT NULL, `localId` TEXT NOT NULL, `relativePath` TEXT NOT NULL, `sha256` TEXT NOT NULL, `sizeBytes` INTEGER NOT NULL, `mimeType` TEXT NOT NULL, `custodyState` TEXT NOT NULL, `ownerRecordId` TEXT, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workspaceId`, `receiptRef`), FOREIGN KEY(`workspaceId`) REFERENCES `local_workspaces`(`workspaceId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receiptRef",
+            "columnName": "receiptRef",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relativePath",
+            "columnName": "relativePath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sha256",
+            "columnName": "sha256",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "sizeBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mimeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "custodyState",
+            "columnName": "custodyState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownerRecordId",
+            "columnName": "ownerRecordId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workspaceId",
+            "receiptRef"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_receipts_workspaceId_custodyState",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "custodyState"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_receipts_workspaceId_custodyState` ON `${TABLE_NAME}` (`workspaceId`, `custodyState`)"
+          },
+          {
+            "name": "index_local_receipts_workspaceId_ownerRecordId",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "ownerRecordId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_receipts_workspaceId_ownerRecordId` ON `${TABLE_NAME}` (`workspaceId`, `ownerRecordId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_workspaces",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "workspaceId"
+            ],
+            "referencedColumns": [
+              "workspaceId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_outbox_operations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`operationId` TEXT NOT NULL, `workspaceId` TEXT NOT NULL, `accountUid` TEXT NOT NULL, `targetType` TEXT NOT NULL, `operationType` TEXT NOT NULL, `targetRecordId` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `expectedRemoteRevision` INTEGER, `expectedLegacyFingerprint` TEXT, `expectedIncomeTargetJson` TEXT, `state` TEXT NOT NULL, `attemptCount` INTEGER NOT NULL, `lastAttemptMs` INTEGER, `lastErrorMessage` TEXT, `conflictExistingId` TEXT, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`operationId`), FOREIGN KEY(`workspaceId`) REFERENCES `local_workspaces`(`workspaceId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "operationId",
+            "columnName": "operationId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountUid",
+            "columnName": "accountUid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetType",
+            "columnName": "targetType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "operationType",
+            "columnName": "operationType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetRecordId",
+            "columnName": "targetRecordId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payloadJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expectedRemoteRevision",
+            "columnName": "expectedRemoteRevision",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "expectedLegacyFingerprint",
+            "columnName": "expectedLegacyFingerprint",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "expectedIncomeTargetJson",
+            "columnName": "expectedIncomeTargetJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attemptCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAttemptMs",
+            "columnName": "lastAttemptMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastErrorMessage",
+            "columnName": "lastErrorMessage",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "conflictExistingId",
+            "columnName": "conflictExistingId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "operationId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_outbox_operations_workspaceId_targetType_targetRecordId_createdAtMs",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "targetType",
+              "targetRecordId",
+              "createdAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_outbox_operations_workspaceId_targetType_targetRecordId_createdAtMs` ON `${TABLE_NAME}` (`workspaceId`, `targetType`, `targetRecordId`, `createdAtMs`)"
+          },
+          {
+            "name": "index_local_outbox_operations_workspaceId_state_createdAtMs",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "state",
+              "createdAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_outbox_operations_workspaceId_state_createdAtMs` ON `${TABLE_NAME}` (`workspaceId`, `state`, `createdAtMs`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_workspaces",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "workspaceId"
+            ],
+            "referencedColumns": [
+              "workspaceId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_drafts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`workspaceId` TEXT NOT NULL, `draftKind` TEXT NOT NULL, `routeId` TEXT NOT NULL, `editingRecordId` TEXT, `payloadJson` TEXT NOT NULL, `stagedReceiptRef` TEXT, `committedReceiptRef` TEXT, `draftVersion` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`workspaceId`, `draftKind`), FOREIGN KEY(`workspaceId`) REFERENCES `local_workspaces`(`workspaceId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "workspaceId",
+            "columnName": "workspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "draftKind",
+            "columnName": "draftKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "routeId",
+            "columnName": "routeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "editingRecordId",
+            "columnName": "editingRecordId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payloadJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stagedReceiptRef",
+            "columnName": "stagedReceiptRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "committedReceiptRef",
+            "columnName": "committedReceiptRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "draftVersion",
+            "columnName": "draftVersion",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "workspaceId",
+            "draftKind"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_drafts_workspaceId_stagedReceiptRef",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "stagedReceiptRef"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_drafts_workspaceId_stagedReceiptRef` ON `${TABLE_NAME}` (`workspaceId`, `stagedReceiptRef`)"
+          },
+          {
+            "name": "index_local_drafts_workspaceId_committedReceiptRef",
+            "unique": false,
+            "columnNames": [
+              "workspaceId",
+              "committedReceiptRef"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_drafts_workspaceId_committedReceiptRef` ON `${TABLE_NAME}` (`workspaceId`, `committedReceiptRef`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_workspaces",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "workspaceId"
+            ],
+            "referencedColumns": [
+              "workspaceId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_guest_transfer_batches",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`batchId` TEXT NOT NULL, `sourceGuestWorkspaceId` TEXT NOT NULL, `targetAccountUid` TEXT NOT NULL, `targetAccountWorkspaceId` TEXT NOT NULL, `consentedAtMs` INTEGER NOT NULL, `state` TEXT NOT NULL, `totalItems` INTEGER NOT NULL, `completedItems` INTEGER NOT NULL, `failedItems` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`batchId`))",
+        "fields": [
+          {
+            "fieldPath": "batchId",
+            "columnName": "batchId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceGuestWorkspaceId",
+            "columnName": "sourceGuestWorkspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetAccountUid",
+            "columnName": "targetAccountUid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetAccountWorkspaceId",
+            "columnName": "targetAccountWorkspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "consentedAtMs",
+            "columnName": "consentedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalItems",
+            "columnName": "totalItems",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "completedItems",
+            "columnName": "completedItems",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failedItems",
+            "columnName": "failedItems",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "batchId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_guest_transfer_batches_sourceGuestWorkspaceId_targetAccountUid",
+            "unique": false,
+            "columnNames": [
+              "sourceGuestWorkspaceId",
+              "targetAccountUid"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_guest_transfer_batches_sourceGuestWorkspaceId_targetAccountUid` ON `${TABLE_NAME}` (`sourceGuestWorkspaceId`, `targetAccountUid`)"
+          },
+          {
+            "name": "index_local_guest_transfer_batches_targetAccountUid_state",
+            "unique": false,
+            "columnNames": [
+              "targetAccountUid",
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_guest_transfer_batches_targetAccountUid_state` ON `${TABLE_NAME}` (`targetAccountUid`, `state`)"
+          }
+        ]
+      },
+      {
+        "tableName": "local_guest_transfer_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`batchId` TEXT NOT NULL, `sourceGuestWorkspaceId` TEXT NOT NULL, `sourceRecordType` TEXT NOT NULL, `sourceRecordId` TEXT NOT NULL, `sourceGeneration` INTEGER NOT NULL, `targetAccountUid` TEXT NOT NULL, `targetRecordId` TEXT NOT NULL, `targetReceiptRef` TEXT, `sourceReceiptRef` TEXT, `snapshotJson` TEXT NOT NULL, `state` TEXT NOT NULL, `errorMessage` TEXT, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`sourceGuestWorkspaceId`, `sourceRecordType`, `sourceRecordId`, `sourceGeneration`, `targetAccountUid`), FOREIGN KEY(`batchId`) REFERENCES `local_guest_transfer_batches`(`batchId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "batchId",
+            "columnName": "batchId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceGuestWorkspaceId",
+            "columnName": "sourceGuestWorkspaceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceRecordType",
+            "columnName": "sourceRecordType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceRecordId",
+            "columnName": "sourceRecordId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceGeneration",
+            "columnName": "sourceGeneration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetAccountUid",
+            "columnName": "targetAccountUid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetRecordId",
+            "columnName": "targetRecordId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetReceiptRef",
+            "columnName": "targetReceiptRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sourceReceiptRef",
+            "columnName": "sourceReceiptRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "snapshotJson",
+            "columnName": "snapshotJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errorMessage",
+            "columnName": "errorMessage",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceGuestWorkspaceId",
+            "sourceRecordType",
+            "sourceRecordId",
+            "sourceGeneration",
+            "targetAccountUid"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_local_guest_transfer_items_batchId_state",
+            "unique": false,
+            "columnNames": [
+              "batchId",
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_guest_transfer_items_batchId_state` ON `${TABLE_NAME}` (`batchId`, `state`)"
+          },
+          {
+            "name": "index_local_guest_transfer_items_sourceGuestWorkspaceId_sourceReceiptRef",
+            "unique": false,
+            "columnNames": [
+              "sourceGuestWorkspaceId",
+              "sourceReceiptRef"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_guest_transfer_items_sourceGuestWorkspaceId_sourceReceiptRef` ON `${TABLE_NAME}` (`sourceGuestWorkspaceId`, `sourceReceiptRef`)"
+          },
+          {
+            "name": "index_local_guest_transfer_items_targetAccountUid_targetReceiptRef",
+            "unique": false,
+            "columnNames": [
+              "targetAccountUid",
+              "targetReceiptRef"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_local_guest_transfer_items_targetAccountUid_targetReceiptRef` ON `${TABLE_NAME}` (`targetAccountUid`, `targetReceiptRef`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "local_guest_transfer_batches",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "batchId"
+            ],
+            "referencedColumns": [
+              "batchId"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ad34fdcaccfb08a340c14a83362c78cb')"
+    ]
+  }
+}

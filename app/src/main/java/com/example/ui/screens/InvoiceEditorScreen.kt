@@ -44,16 +44,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -249,6 +252,13 @@ fun InvoiceEditorScreen(
     var errorRowId by remember { mutableStateOf<Long?>(null) }
     var pendingFocusRowId by remember { mutableStateOf<Long?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var isStagingReceipt by remember { mutableStateOf(false) }
+
+    val stagingScope = rememberCoroutineScope()
+    val editorActiveFlag = remember(editorKey) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    DisposableEffect(editorKey) {
+        onDispose { editorActiveFlag.set(false) }
+    }
 
     val activeCurrencySymbol = InvoiceDraftLogic.resolveCurrencySymbol(
         currencyCode = activeCurrencyCode,
@@ -270,33 +280,46 @@ fun InvoiceEditorScreen(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null && !isSaving) {
-            val stageResult: Result<String> = when {
-                onStageReceiptPhoto != null -> onStageReceiptPhoto(uri)
-                !currentUid.isNullOrBlank() -> ReceiptAttachmentStore.stagePickedImage(context, currentUid, uri)
-                else -> Result.failure(IllegalStateException("تعذر حفظ الصورة محلياً بدون جلسة مستخدم نشطة"))
-            }
-            stageResult.onSuccess { newOpaqueRef ->
-                val prevStaged = stagedReceiptRef
-                if (prevStaged != null && prevStaged != newOpaqueRef) {
-                    discardIfUnreferenced(prevStaged)
-                }
-                if (useExternalDraft) {
-                    onDraftChanged!! {
-                        it.copy(
-                            receiptPhotoUri = newOpaqueRef,
-                            hasReceiptPhoto = true,
-                            stagedReceiptRef = newOpaqueRef,
-                        )
+        if (uri != null && !isSaving && !isStagingReceipt) {
+            isStagingReceipt = true
+            val capturedRouteKey = editorKey
+            val capturedUid = currentUid
+            val prevStagedSnapshot = stagedReceiptRef
+            stagingScope.launch {
+                val stageResult: Result<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    when {
+                        onStageReceiptPhoto != null -> onStageReceiptPhoto(uri)
+                        !capturedUid.isNullOrBlank() -> ReceiptAttachmentStore.stagePickedImage(context, capturedUid, uri)
+                        else -> Result.failure(IllegalStateException("تعذر حفظ الصورة محلياً بدون مساحة عمل نشطة"))
                     }
-                } else {
-                    localReceiptPhotoUri = newOpaqueRef
-                    localHasReceiptPhoto = true
-                    localStagedReceiptRef = newOpaqueRef
                 }
-                validationError = null
-            }.onFailure { err ->
-                validationError = err.message ?: "تعذر حفظ صورة الفاتورة محلياً"
+                isStagingReceipt = false
+                if (!editorActiveFlag.get() || capturedRouteKey != editorKey) {
+                    // Route disposed or switched while staging was running; safely discard orphan staging file.
+                    stageResult.getOrNull()?.let { lateRef -> discardIfUnreferenced(lateRef) }
+                    return@launch
+                }
+                stageResult.onSuccess { newOpaqueRef ->
+                    if (prevStagedSnapshot != null && prevStagedSnapshot != newOpaqueRef) {
+                        discardIfUnreferenced(prevStagedSnapshot)
+                    }
+                    if (useExternalDraft) {
+                        onDraftChanged!! {
+                            it.copy(
+                                receiptPhotoUri = newOpaqueRef,
+                                hasReceiptPhoto = true,
+                                stagedReceiptRef = newOpaqueRef,
+                            )
+                        }
+                    } else {
+                        localReceiptPhotoUri = newOpaqueRef
+                        localHasReceiptPhoto = true
+                        localStagedReceiptRef = newOpaqueRef
+                    }
+                    validationError = null
+                }.onFailure { err ->
+                    validationError = err.message ?: "تعذر حفظ صورة الفاتورة محلياً"
+                }
             }
         }
     }
@@ -772,7 +795,7 @@ fun InvoiceEditorScreen(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = !isSaving, role = Role.Button) {
+                        .clickable(enabled = !isSaving && !isStagingReceipt, role = Role.Button) {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
@@ -796,7 +819,11 @@ fun InvoiceEditorScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = stringResource(
-                                    if (hasReceiptPhoto) R.string.editor_change_receipt else R.string.editor_attach_receipt
+                                    when {
+                                        isStagingReceipt -> R.string.editor_staging_receipt
+                                        hasReceiptPhoto -> R.string.editor_change_receipt
+                                        else -> R.string.editor_attach_receipt
+                                    }
                                 ),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -810,7 +837,7 @@ fun InvoiceEditorScreen(
                         }
                     }
 
-                    if (hasReceiptPhoto) {
+                    if (hasReceiptPhoto && !isStagingReceipt) {
                         TextButton(
                             onClick = {
                                 if (isSaving) return@TextButton

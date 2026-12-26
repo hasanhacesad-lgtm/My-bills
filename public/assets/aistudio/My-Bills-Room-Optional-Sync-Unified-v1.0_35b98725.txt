@@ -1,0 +1,370 @@
+MY BILLS / FAWATEERI — ROOM FOUNDATION, OPTIONAL SIGN-IN & SAFE SYNC UNIFIED EXECUTION CONTRACT v1.0
+Issued: 2026-12-26 12:10 TRT (UTC+03:00)
+Owner-approved ONE implementation, ONE final verification, ONE English report.
+Repository: hasanhacesad-lgtm/My-bills | main @ e30bdd300a5e855f6f2e3e99e67b792a3dd9c01a
+App: فواتيري | com.aistudio.fawateeri.kzmpxr | 1.0 / versionCode 1
+AGP 9.1.1 | Gradle 9.3.1 | JDK21 / Java target11 | Kotlin 2.4.21 | KSP 2.3.14 | minSdk24 | target/compileSdk37.
+Firebase project gen-lang-client-0015748912 | named DB ai-studio-android-9349abd8-83b0-4146-8a1c-bf3837e5e81d.
+MY BILLS ONLY. Not Liquid Notes, Nutri, or The Club.
+
+0. OWNER DECISIONS AND RESUME BASIS
+Hasan approved (2026-12-26): Google login OPTIONAL; full local guest usage of invoices/income/analytics from first launch without network or account; one cohesive Room foundation, native guest journey, and optional Firebase sync + consented transfer of guest records without loss or duplication. Existing valid account session may continue without forced login wizard. Account login does NOT imply consent to import guest data. When Room and sync are verified, owner will review and update the general app contract separately; DO NOT edit architecture/design/roadmap documentation during this execution.
+Previous unified engineering correction at cf87811 synced to e30bdd3; prior report 69/69 JVM/Robolectric (50 old +19 new), 0 failures/errors/skips, Lint 0 fatal/0 errors/79 warnings, disposable Debug + AndroidTest APKs built. Independent GitHub review verified 122 old blobs unchanged; 27 changed, 6 new source/tests, one auto input asset; all 34 final SHA-256 match. G4 isolated Firebase runtime and G5 physical visual acceptance pending. Rules A14 server parity deferred; existing rules/JS tests unchanged. Prior contract asset public/assets/aistudio/My-Bills-Unified-Engineering-Correction-v1.0_c8b217b0.txt (63,216 bytes, SHA-256 c8b217b02aa40629fbe19abed1ab3efdb7d1169de4ce1d45d4e7b484639457ff). Previously successful work stays intact. This contract includes residual issues discovered during source review; do NOT reopen a standalone correction stage. 
+Three internal checkpoints only: (1) Room foundation, (2) complete offline Guest/native UI and safe account session, (3) optional synchronization and consented transfer. Complete all in one execution; no separate contracts, releases or owner review stops merely for checkpoint progress. If usage is interrupted, inspect current workspace, exact protected hashes, completed work and existing results; resume unfinished only. Do not restart, repeat accepted tests or revert authorized changes. No Git writes, deployment, release or production user-data access.
+
+1. PREFLIGHT, DEPENDENCIES AND EXACT SCOPE
+Before edits verify all 70 Appendix A raw SHA-256 (sha256sum -c), all 156 Appendix B raw byte counts + Git blob SHA-1 with Python hashlib.sha1(b"blob "+str(len(raw)).encode("ascii")+b"\0"+raw).hexdigest(). Preserve bytes, no normalization. NO_GIT_DIR is expected in exported AI Studio, do not initialize Git. Inventory all workspace source/test/resource/config/docs and pinned assets, SHA/size; build/cache/runtime secrets excluded without inspection, platform auto-uploaded contract separately inventoried unchanged. Verify exact app identity/SDK/Gradle and 55/55 design/stitch/SHA256SUMS from its directory; all proposed new files absent. STOP before edits on unexpected baseline mismatch/additional source, show expected/actual and require correct sync; no rebaseline or overwrite protected paths. Read DESIGN_CONTRACT.md and actual app source/auth/session/financial models/receipt/remote and relevant tests. Make method-level dependency and regression map before changes, no broad redesign.
+Existing catalog Room runtime/ktx/compiler 2.7.0, KSP 2.3.14 already applied. Enable existing aliases in app/build.gradle.kts: implementation(libs.androidx.room.runtime), implementation(libs.androidx.room.ktx), ksp(libs.androidx.room.compiler), deterministic Room schema output app/schemas using compatible KSP argument. Start with pinned Room version and verify actual compatible compilation. No AGP/Kotlin/KSP/SDK/Gradle upgrades, new plugins or unrelated dependencies. If exact pinned combination genuinely fails, report minimal officially compatible Room-only change and evidence for approval; don't randomly update toolchain. No WorkManager/background service, encryption library or DataStore needed; existing coroutines/AndroidX tests. Room database version 1 is NEW local schema, separate from Firestore wire schema V1/V2. Export genuine KSP JSON for schema v1, no hand-faked result. NO destructive migration/downgrade, fallbackToDestructiveMigration, drop/rebuild on error, allowMainThreadQueries in production, fake-memory-only database or schema export disabled.
+Maximum 29 existing editable files, only changes directly needed for this contract:
+EDIT  app/build.gradle.kts
+EDIT  app/src/main/java/com/example/MainActivity.kt
+EDIT  app/src/main/java/com/example/auth/GoogleAuthHelper.kt
+EDIT  app/src/main/java/com/example/data/Models.kt
+EDIT  app/src/main/java/com/example/data/DashboardProjection.kt
+EDIT  app/src/main/java/com/example/data/FawateeriRepository.kt
+EDIT  app/src/main/java/com/example/data/InvoiceDataSource.kt
+EDIT  app/src/main/java/com/example/data/IncomeDataSource.kt
+EDIT  app/src/main/java/com/example/data/InvoiceDraft.kt
+EDIT  app/src/main/java/com/example/data/InvoiceV2Codec.kt
+EDIT  app/src/main/java/com/example/data/ReceiptAttachmentStore.kt
+EDIT  app/src/main/java/com/example/ui/AuthenticatedSessionState.kt
+EDIT  app/src/main/java/com/example/ui/FawateeriViewModel.kt
+EDIT  app/src/main/java/com/example/ui/screens/AuthScreen.kt
+EDIT  app/src/main/java/com/example/ui/screens/HomeScreen.kt
+EDIT  app/src/main/java/com/example/ui/screens/IncomeEntryScreen.kt
+EDIT  app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+EDIT  app/src/main/res/values/strings.xml
+EDIT  app/src/test/java/com/example/data/DashboardProjectionTest.kt
+EDIT  app/src/test/java/com/example/data/EngineeringAuditContractTest.kt
+EDIT  app/src/test/java/com/example/data/IncomeOperationContractTest.kt
+EDIT  app/src/test/java/com/example/data/InvoiceDraftTest.kt
+EDIT  app/src/test/java/com/example/data/InvoiceRepositoryContractTest.kt
+EDIT  app/src/test/java/com/example/data/InvoiceV2CodecTest.kt
+EDIT  app/src/test/java/com/example/data/ReceiptAttachmentStoreTest.kt
+EDIT  app/src/test/java/com/example/ui/AuthenticatedShellStateTest.kt
+EDIT  app/src/test/java/com/example/ui/FawateeriHomeScreenTest.kt
+EDIT  app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+EDIT  app/src/androidTest/java/com/example/InvoiceV2EmulatorIntegrationTest.kt
+Maximum 18 new files, exact paths (consolidate within list where possible; do not create redundant source):
+NEW   app/src/main/java/com/example/data/local/LocalEntities.kt
+NEW   app/src/main/java/com/example/data/local/LocalLedgerDao.kt
+NEW   app/src/main/java/com/example/data/local/FawateeriLocalDatabase.kt
+NEW   app/src/main/java/com/example/data/local/LocalLedgerRepository.kt
+NEW   app/src/main/java/com/example/data/local/LocalLedgerMappers.kt
+NEW   app/src/main/java/com/example/data/local/LocalOperationCodec.kt
+NEW   app/src/main/java/com/example/data/local/LocalReceiptCustody.kt
+NEW   app/src/main/java/com/example/data/sync/LedgerSyncCoordinator.kt
+NEW   app/src/main/java/com/example/data/sync/GuestTransferCoordinator.kt
+NEW   app/src/main/java/com/example/data/LedgerRepository.kt
+NEW   app/src/main/java/com/example/ui/LocalWorkspaceSession.kt
+NEW   app/src/test/java/com/example/data/local/RoomLedgerContractTest.kt
+NEW   app/src/test/java/com/example/data/local/LocalReceiptCustodyTest.kt
+NEW   app/src/test/java/com/example/data/sync/LedgerSyncContractTest.kt
+NEW   app/src/test/java/com/example/data/sync/GuestTransferContractTest.kt
+NEW   app/src/test/java/com/example/ui/GuestModeShellTest.kt
+NEW   app/src/androidTest/java/com/example/RoomOfflineAcceptanceTest.kt
+NEW   app/schemas/com.example.data.local.FawateeriLocalDatabase/1.json
+No other files, renames/deletions or unrelated changes. All 127 protected baseline blobs and 41 raw entries plus any unchanged editable file byte-identical. Existing gradle/libs.versions.toml, root Gradle, CI/codemagic.yaml, firebase.json, firestore.rules, firestore.test.js, firestore.h3b.test.js, app manifest/backup XML, signing/build identity/SDK, theme/colors/typography/icons, archived original Stitch, design contract, analytics and balance visual components protected. No new permissions, Firebase Storage, anonymous auth, cloud schema changes, rule relaxation/deployment, project/default database change or production server access. Existing A14 client-only parity constraints preserved and server limits disclosed. If essential extra file or protocol change required, report exact minimal reason and stop that portion rather than silently expand; complete independent approved work. No new general contract until owner reviews results.
+
+2. ROOM FOUNDATION — CANONICAL LOCAL LEDGER
+2.1 Real local architecture. Single app-private Room database with explicitly partitioned workspace IDs: Guest stable generated ID, Account bound to authenticated UID, separate namespaces. Composite owner + record keys, scoped foreign keys/indexes/query/insert/update/delete/joins/observers, no cross-account visibility or global ledger queries. Singleton application-context database, asynchronous IO, structured coroutines, transactionally coherent observable snapshots. No direct Firestore UI read source, JSON/preferences fake ledger, ephemeral guest, or Firebase offline-cache substituted as Guest. Guest edits read/write SQLite from first offline launch. Account UI also reads Room; remote transport only hydrates/syncs verified account-local state. Preserve existing exact domain validation/math/projection/formatters, native UI. Keep FawateeriRepository/InvoiceDataSource/IncomeDataSource as strict existing cloud adapters, wrap behind LedgerRepository/local repository; ViewModel observes active workspace local flow and operates through durable local commands. Avoid duplicate monetary engines or permanent parallel production path just to keep tests green. 
+2.2 Entities & constraints, in LocalEntities/LocalLedgerDao and helpers:
+- Workspace/profile with stable Guest mode selection, account UID or secure separate key, selected cycle period (per workspace), coverage/last confirmed metadata and owner-scoped preferences. Account/guest IDs cannot collide. No financial plaintext in logs, Android saved-instance bundles, public storage or backup. App-private sandbox/OS protection only, do not claim independent database encryption.
+- Invoice parent + owned ordered children, stable ID, actual invoiceDateMs/notes/currency/status, local revision, confirmed server base revision/fingerprint and remote ID, receipt ownership. Exact quantity integer, price/amount Long minor units, checked multiplication/addition, current domain bounds, max30 items, genuine name/category and validated local custom currency, all six existing categories inc Clothing & Shoes. Currency totals separated, no FX. Derive summaries/title from items, never independently editable totals. All parent + rows replace/shrink/delete atomically with complete owner constraints. 
+- Income stable IDs, exact Long minor units, recordedAtMs, period weekly/monthly, cycle labels/source, local generation + remote base. Add income + switch period in same local transaction for explicit new income; retain previous cycles, active balance uses original record dates and current timer/timezone; no future data in current cycle; preserve existing calendar projection. Income TRY only, invoice currency handling unchanged.
+- Receipt ownership metadata, local stable ID/opaque ref, owner/workspace, file SHA/size/MIME, staged/committed/held-by-pending/draft/transfer lifecycle. Binary files private, never DB blob/cloud upload. Existing local-receipt account wire syntax preserved. 
+- Durable account mutation/outbox: stable op ID and immutable normalized payload, target record ID, expected remote revision/legacy fingerprint/confirmed base, intended result, business dates, workspace/target UID, state/attempt/time and conflict info. Serialize persistable canonical domain values (not credentials, auth tokens or Firebase objects). Atomically persist local mutation AND queue item. Guest local saves never create cloud tasks until explicit authorized transfer. Preserve pending tombstones, drafts and pending commands across process restart. Store workspace-scoped durable drafts as needed for safe restoration and retry; never count draft as committed ledger. No financial data in OS-backed Bundle.
+- Durable GuestTransfer and per-item mapping/consent journal: source guest workspace+record ID/generation, exact immutable snapshot, target account UID/ID, copy/commit/ack state and explicit conflict. Prevent duplicate mapping per source identity/generation and target account. 
+Generate real schema export app/schemas/com.example.data.local.FawateeriLocalDatabase/1.json. Test real Room compilation/DAO FK/index constraints and transaction rollback. Failure opening DB must protect bytes and show honest error; no destructive reset. Fresh Guest truly empty, no prototype/example data; old cloud-only app has no guest DB to migrate. Normal prior signed-in installation fetches authoritative account records into own workspace only, without production schema mutation. Do not turn old Firebase cache into Guest ledger. Account cold start without confirmed snapshot cannot imply cloud history empty; local state/queued new records and unknown cloud coverage displayed honestly. Existing complete local history remains usable offline. No silent data deletion. 
+2.3 Local outcomes and UI. On local commit acknowledge "تم الحفظ على هذا الجهاز"; account outbox pending "بانتظار المزامنة", confirmed sync only on authoritative remote proof. Network error does not undo completed Room write. Preserve data, derive actual sums/analytics from transactionally coherent local snapshot; prevent transient mixed parent/item totals. Workspace/mode/session lifecycle guards and per-record generations. Use indexed local filters/order and existing bounded remote query pool; no full remote requery for search/sort. Handle process death, reopen and Activity recreation distinct. 
+
+3. FULL GUEST UX AND OPTIONAL GOOGLE AUTH
+Retain welcome AuthScreen visual identity (new welcome choice isn't one of 9 original Stitch artboards; don't invent/claim exact Stitch screen). Add two clear actions: primary "متابعة دون حساب" opens fresh or existing local Guest immediately, secondary "تسجيل الدخول باستخدام Google" explicit only. Short disclosure: optional sync; photos remain local; without account sync uninstall/reset/loss may lose local records. Persist first choice; later launches open home directly even offline. All existing native functions usable without account: create/edit/delete invoice/30 rows/currency/category/receipt/notes/auto date, add income, choose weekly/monthly, balance, history, search/sort and analytics. No login gate for local ledger. 
+Current AuthScreen composition calls attemptAutoSignIn and GoogleAuthHelper auto-selects previously authorized credentials; remove unsolicited new credential request from startup, guard explicit request by action/session epoch. Never invoke guest Firebase auth/data API or anonymous login. Reading cached existing auth identity for normal valid account continuation allowed; distinguishing continuing existing auth from initiating new Google request. Already valid signed-in account on upgrade/relaunch stays account unless user chose Guest or signed out. No forced fresh wizard. Fresh local guest works in airplane mode with zero credential requests, no document reads/writes/queue to cloud. Do not claim default SDK init zero networking without actual measurement. Cancel/leave explicit Google flow, late completion cannot change guest choice or initiate transfer; current explicit action + identity necessary. Late account callback must not reassign ledger or old data. 
+Use existing Home account dropdown by search: Guest "تسجيل الدخول للمزامنة", Account identity, honest sync status/retry/sign out. No invented tab or full Settings redesign. Sign-out/account switch stops dispatch, clears in-memory ownership and inaccessible account data; account-bound local DB/outbox remains securely partitioned for same UID recovery, not erased or copied into guest. Guest saved data remains separate. User decline/cancel transfer does not authorize deletion/copy. Actual old ViewModel lifecycle/dispose (existing source Activity viewModel(key) invalidates children but report overclaimed SessionViewModelStore), use workspace-specific lifecycle ownership, release old stores/jobs/observers promptly, same session survives rotation. No stale callback closing newer screen. 
+UI fidelity: original DESIGN_CONTRACT.md and 55 assets binding, all 9 artboards actual native (Home/Income History, Invoice collapsed/expanded/category picker, Income Entry, Monthly/Weekly Analytics, Spending Trend). Original HTML/previews for layout, not storage logic; approved color tokens #FF4F1F/#0D0D0D/#1C1C1C/#FFFFFF/#E9E9E7/#F5F5F3/#DEDEDA/#A0A09C/#616161/#341810, bundled Arabic-capable Rubik 400/500/600/700 and current Material Symbols Rounded. New welcome/account choice follows same identity and preview/screenshot if runtime possible, not new design phase. No logo/font/palette/icon replacements, no native WebView. Keep "الفواتير" and "إضافة فاتورة", no store name/manual date, compact TRY/USD/EUR/custom, flat product rows name/quantity/unit price + category beneath, six categories, automatic total, receipt optional, correct Arabic semantics and >=48dp targets. Actual screen-safe insets, RTL, scroll with keyboard, Arabic glyphs, 1.3–2x font scale; 1080x2400 (360x800 logical at 3x) test without hardcoded sizing. Nine reference PNGs width390 vary scroll heights; compare matched viewport, data, safe areas, corresponding scroll segments rather than stretch entire reference or reproduce simulated system bars. No new visuals except explicit welcome/account/sync/consent changes.
+
+4. OPTIONAL SYNC — LOCAL AUTHORITY, SAFE CLOUD TRANSPORT
+4.1 Account hydration and upload. After explicit Google choice or normal continuing valid Firebase session, fetch only exact authenticated account through existing strict named-db transport; authoritative confirmed server snapshots only for proof (not SDK cache or pending writes), bounded worker/hydration and revision checks. Persist actual verified row sets transactionally in Room; never overwrite local pending intentions with remote refresh or corrupt/incomplete snapshots, do not treat missing unconfirmed as deleted. If divergence expected revision vs current remote, retain local and confirmed remote evidence and surface conflict, not implicit last-writer-overwrite or hide local records. Only remove confirmed remotely absent state when complete authoritative coverage and no pending intent/receipt; preserve legitimate old V1 records, no silent V1->V2 background migration.
+- Account outbox stable per-record operation identity; queue local mutation in same transaction; dispatch sequential per record with bounded concurrency and identity/auth epoch checks. CREATE stable target ID and exact normalized immutable intent BEFORE any network, confirm exact persisted equivalent metadata, rows ordered and expected revision; technical server timestamps excluded from semantic equality. Authoritative absence -> retry exact same id/payload, never changed draft under old ID. Different existing content -> conflict, no overwrite/no random auto new id. Explicit manual new operation only informed safely. 
+- UPDATE/DELETE preserve current strict remote V2 atomic batch parent + lineItems/revision and expected edit base, V1 explicit CAS legacy upgrade/delete. Remote result exact expected revision+content/order to acknowledge ambiguous update; if conflict keep data, no extra mutation. V2 deletion tombstone retains lifecycle and forbids resurrection, no physical V2 delete. Room tombstone pending until authoritative result; no reappearance from stale refresh. Income CAS delete physically per current wire, authoritative confirmed absence can reconcile prior exact submitted delete, no reinsert, no broad delete. Verify actual expected income amount/period/date/cycle target (no fallback bypass).
+- Income local exact cents, convert to current Double wire only via existing strict validated exact cent adapter. Original recordedAtMs, period, labels never rewritten at sync. Explicit NEW income transaction may update period as existing atomic cloud commit; historical guest income import must NOT change target selectedPeriod; preserve history and existing preference unless explicit user change. Replay already committed income must not replay stale chosen period just to confirm record. Use narrow historical income remote write method in IncomeDataSource/FawateeriRepository if needed, same wire keys and owner rules (verify allowed); preserve strict transaction/compare. Profile init CAS. Serialize latest explicit period preference jobs; cancellation of coroutine alone does not cancel submitted Firebase transaction; reconcile latest actual authoritative choice and surface cross-device conflicts. 
+- Durable LOCAL_ONLY/PENDING/IN_FLIGHT/AMBIGUOUS/CONFIRMED/CONFLICT/PAUSED_AUTH states or equivalent. Before network persist op identity; after OS death IN_FLIGHT ambiguous -> first authoritative reconcile, not blind write. Never mutate dispatched intent; new edits queued in order or merge only not-yet-submitted safe operations. Keep durable data when network fails, bounded retry/backoff on foreground/connectivity/reopen or manual retry; no persistent background service/WorkManager and no claim of sync with app closed. Keep honest pending/confirmed UI, prevent duplicates and stale delete resurrection. On sign-out/switch pause old-account queue; confirm UID+session before actual mutation. SDK operation might complete after cancellation; reconcile immutable target only on same authorized account, never affect new workspace/UI. No Guest pseudo UID passed to Firestore or upload started without authorization.
+4.2 Explicit consented Guest-to-account transfer. After login, if guest records, show target account identity and counts, "نقل بياناتك المحلية إلى هذا الحساب؟" with affirmative "نقل البيانات" and "ليس الآن". Sign-in does not imply import; cancel/decline preserves and leaves local ledger separate. No copying cloud data to guest on sign-out. Freeze explicitly consented saved source IDs/generations and immutable payload, original dates/period, stable target IDs map and consent journal tied to UID persisted BEFORE any copy/upload. New target IDs collision-safe, no duplicate by same amount/date/title. Additive merge preserves both existing histories, never overwrite arbitrary account record or account preference. Skip already confirmed same source generation/target only via reliable durable mapping, not amount. Each record's local target merge and outbox atomic, bounded upload records, honest partial progress (not pretend cloud multi-record giant transaction). On interruption/reopen, resume exact mapping/target, verify server results before duplicate writes, preserve guest source and journal until confirmed. Retain source ledger after success privately with transferred mapping so replay doesn't duplicate; do not silently delete, blend display or auto-reimport. Edits after consent not silently dropped; track new generation and explicit new/updated consent/resolve. Cancel after partial commit truthfully show what committed vs pending; pause remaining, do not promise rollback. Different account cannot take over old UID transfer. User must explicitly consent to any distinct target.
+MANDATORY chronology test: Guest MONTHLY income ₺1,000 day1 and invoice ₺120 day2; existing account MONTHLY income ₺900 day4 and invoice ₺70 day5. Transfer on day6: target active cycle starts day4, ₺830 remaining, older guest history present, original dates exactly, no target preference overwrite. Interrupt acknowledgement and rerun after actual DB reopen; same IDs/counts/amounts/dates/balance. Newer guest income can become active only according to its genuine original date; test weekly/monthly choice, future and DST/midnight. No FX or mixed currency aggregation. Equal-value separate invoices stay separate.
+4.3 Receipt custody: source guest bytes app-private; existing account source opaque local-receipt:<uidHash>:<token>.<ext> string + owner files. Do not send guest ref/pseudo UID as target. Copy verified guest image into target account owned location using stable mapping and source/target SHA+size/type with bounded stream and atomic finalize, stage/journal, new valid account-scoped opaque ref. Preserve source and target until authoritative outcome, no binary to Firebase Storage/Firestore. New device with only ref truthfully unavailable. No direct external URLs/file URI exposure, owner scopes enforced. Clear disclosure local-only image not cross-device sync. 
+
+5. INTEGRATED SOURCE-REVIEW CORRECTIONS (DO NOT CARRY INTO ROOM)
+R1 MainActivity.kt:409–423 Back deletes staged receipt when no pending CREATE, yet an existing invoice EDIT may be in flight referencing that file. InvoiceEditorScreen.kt:261–283/817 also discards staged refs without durable ownership. Back can stay responsive; never delete bytes until no committed/draft/queued/in-flight/ambiguous/transfer reference in correct owner. Track custody in DB, exact scoped file hashes and safe atomic temp handling, avoid deleting prior receipt on cancellation/failure. Replacing/removing must update local transaction before cleanup, keep prior committed bytes as long as any pending outcome might need them. Late picker results cannot write new workspace/route; discard only unreferenced own temp. Move stream copy/bounds checks off main, cap 10MiB and sane existing bounds, verify actual contained path/owner before copy/read/delete, no symlink/escape or broad orphan sweep. Test existing invoice edit + receipt + delayed commit + Back + reopen + ack/error, old/new bytes, account switch, guest import receipt. 
+R2 FawateeriViewModel.kt:1057–1071 resets income draft before ownership check; old completion can erase newer draft or fail navigation. Guard actual route+draft version+op ID before any reset; local successful commit closes its own editor once, delayed cloud ack updates sync status not UI navigation. Same principle for invoice callbacks, preserve new draft after back/reopen and Activity recreation. 
+R3 Report states Restore Original but PendingCreateConflictBanner MainActivity.kt:1052–1114 only opens saved or starts new. Wire real "استعادة المسودة الأصلية" to immutable durable intent (exact data/order/date/receipt/same ID), "فتح الفاتورة المحفوظة" when confirmed, "بدء فاتورة جديدة" only safe explicit choice without silently abandoning potentially pending op. Income analogous original restore and preference-only retry. Test real shell controls not purely synthetic callbacks. 
+R4 Real session store/credential lifecycle and period serializer (see §§3–4); no auto auth race, no older request clobbering newer. Durable operation/draft ownership repairs source issues rather than copy old in-memory IDs. 
+R5 Correct G4 runner command: previous report incorrectly used 8080 and uppercase argument names and omitted project guard; actual firebase.json 8085 + 9099, instrumentation fawateeriEmulatorProjectId/fawateeriFirestoreEmulatorHost/fawateeriAuthEmulatorHost. Use §7 exact command. 
+Privacy: existing A13 at current pin explicitly allowBackup=false + legacy/current XML exclusions including root/file/database/sharedpref/external for cloud-backup AND device-transfer. Preserve existing policy byte-identical. No OS backup or direct-transfer of future Room/receipts/consent/outbox introduced. Guest data stays on phone unless explicit app sync consent; disclose uninstall/reset/lost-device risk, receipt local even after account sync. No new backup/export feature in this contract. Verify actual merged manifest and effective exclusions API24–30 and 31+; synthetic restore transport only where available, never treat restore as login or Firebase transfer consent. Never log private finance, UID/email/token/doc ID or secrets. Existing A14 server-client differences (bidi/control currency, opaque receipt format, cent precision) documented and client-strict; keep rules/tests unchanged, no claims beyond server enforcement.
+
+6. ACCEPTANCE TEST MATRIX (CHECKPOINTS, NOT NEW PHASES)
+Preserve all 69 previous methods/intent; adapt actual wiring only where Room architecture changes expected behavior, maintain old strict remote adapter ownership, retry, V1/V2, revision, codec and exact money assertions. No @Ignore, skips, weakened invariants, fake local repository replacing real Room, disabled tests or repeated full reruns for luck. Add scoped tests in allowed files (actual Room DB/DAO with file-backed Robolectric and real instrumentation if available; fake remote only for deterministic fault/ordering, real emulator SDK separate). Prove the following:
+- Actual compiler schema JSON, FK constraints, owner isolation, indexed date/order, 1 & 30 item rows, replace/shrink and checked overflow/rollback, exact cents, mixed currency, actual categories, invoice dates/notes/receipts, income/period atomic, exact projection and rollover. Local guest from clean offline startup, no credential/document traffic, create/edit/delete/save/reopen via UI and actual DB close/reopen; no cloud tasks. Persist route/draft/op state; real process-death same-device test if available, distinct PID durable marker, never claim ordinary DB reopen proves OS death.
+- Actual shell Guest skip/Google explicit tap, previous-authorized but no current session zero unsolicited requests, one when chosen; cancel/late callback remains Guest, no transfer; already-valid account upgrade continuation; guest return after signout; same UID relogin/other UID, cleanup & partition, preserve actual active route/drafts on configuration changes. Real ViewModel ownership/disposal vs mocked epoch alone. 
+- Durable queue: offline account save and pending status, cold unknown vs verified remote empty, first hydration, complete/incomplete/cache/revision mismatch, no overwritten pending local state; delayed/lost create ack replay, exact same ID and immutable payload, update ambiguity and revision conflict, delete/tombstone no resurrect, income CAS delete and no old preference replay, bounded ordering/retry on reopen, no old account callback affecting new. Preserve actual server rule behaviors and ack truth; no data lost on local transaction failure.
+- Guest transfer: explicit consent decline/no upload; target-specific transfer, additive distinct records, chronology fixture above; account has pre-existing data, queue restart/ack lost and replay, source retained, exact IDs/dates/amounts/no duplicate; partial transfer with signout/account B; same target retry only; receipt source & target intact and other UID inaccessible; no cloud bytes. No implicit restore-to-cloud.
+- Actual residual R1-R5 test cases including edited invoice with staged photo and Back during operation, receipt safe ownership after delayed success/error, original restoration UI action, stale income route and two saves, sequence of preference writes with delayed earlier completion; genuine ownership failure not hidden. 
+- 100 invoices/600 rows and 1000/6000 local synthetic actual Room queries, exact total/order, no truncation, no network requery on search/sort, measured DB operation/observer times (not fake FPS or physical cloud performance). Use existing worker cap and no massive per-row coroutine explosion. 
+- Preserve original nine visuals with same data/safe areas/scroll segments and owner-decided new welcome preview; real native RTL, keyboard, 30-row scrolling, font scale 1.3–2, visible amount/currency and actual interaction. No claim device match based on compile alone. 
+- A13 backup domain exclusion/synthetic restoration, no sign-in or upload on restore, no local-loss claim if restore not run. Record actual supported device/transport; pending if not available.
+- G4 original real V1/V2 emulator four methods and new isolated sync integration sufficient to validate actual SDK under existing rules and named DB. Rules/JS unchanged: prior 11/11 suite evidence reused, don't repeat solely for repetition. If real rule/wire incompatibility emerges, block and request scope, no loosening or production deployment.
+
+7. ONE FINAL GATE — EXACT CORRECTED SAFE COMMANDS
+During implementation only necessary targeted red/green checks and Room/KSP compile, preserve previous successful evidence. Final exact-source full JVM/regression once:
+  ./gradlew :app:testDebugUnitTest --console=plain
+Then once:
+  ./gradlew :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest --console=plain
+All 69 prior methods + every new test actual JUnit XML counts 0 fail/0 errors/0 skipped. Baseline Lint79 warnings; report exact delta, no new errors/fatal/unjustified warnings. If full gate fails investigate exact causes, rerun only when an actual corrective edit invalidates result, disclose previous outcome; never hide genuine failure. Verify actual schema JSON/export, disposable signed Debug + AndroidTest APK with aapt2 and apksigner actual package/version/min/target/runner/matching signer SHA and file SHA/size, no test classes in ordinary APK. No secrets or signing config changes, no release or Codemagic run. App identity unchanged.
+Isolated local Firebase emulator G4 only on authorized device/AVD where local endpoint actually reachable:
+Terminal 1:
+  firebase emulators:start --only auth,firestore --project demo-no-project
+Terminal 2 (Android AVD local host alias 10.0.2.2):
+  ./gradlew :app:connectedDebugAndroidTest \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.example.InvoiceV2EmulatorIntegrationTest \
+    -Pandroid.testInstrumentationRunnerArguments.fawateeriEmulatorProjectId=demo-no-project \
+    -Pandroid.testInstrumentationRunnerArguments.fawateeriFirestoreEmulatorHost=10.0.2.2:8085 \
+    -Pandroid.testInstrumentationRunnerArguments.fawateeriAuthEmulatorHost=10.0.2.2:9099 \
+    --console=plain
+Exact baseline firebase.json host 127.0.0.1, port8085 Firestore, port9099 Auth. Test fixture asserts project demo-no-project, named DB, effective local host and SSL false AFTER binding emulator, MemoryCacheSettings before traffic. Do NOT route test to real project or production; no creds. Use exact final code arguments/methods. RoomOfflineAcceptanceTest separate no cloud, run on dedicated disposable synthetic test device if authorized; genuine process death require same test device/state across two invocations with distinct PIDs and marker, no data wipe, never user's personal device. No Firebase Test Lab remote matrix pretending local emulator alias points at developer workstation. No paid/device run or external service submission without authorization. If AI Studio lacks AVD/ADB, build actual signed compatible test APKs, provide safe commands based on final methods, leave SDK/device/physical/restore/process-death checks PENDING, no fabricated result or claiming compile equals acceptance. Physical testing on matched actual synthetic device only if available. 
+
+8. POSTFLIGHT, ONE DELIVERY AND HARD STOP
+Verify all 156 baseline blob identities, at least 127 protected and 41 SHA protected, all unused editable unchanged, no deletions/renames, full before/after source inventory exactly permitted + separately disclosed platform asset, 55 Stitch SHA unchanged. Report exact pre/post SHA256/Git blob/byte sizes/line ranges for every edited/new file, rationale and proof. Version, identity SDK Gradle/CI/signing, existing schema V1/V2 server rules / auth project and DB untouched; actual Room v1 schema generated. No production access, no secret reads/printing, no actual user data modification.
+One English MD named My-Bills-Room-Optional-Sync-Unified-Execution-Report.md in AI Studio user-facing Artifacts, not Git/source. Report time TRT/pin/identity/exact preflight+postflight; each checkpoint/requirement and residual R1–R5 IMPLEMENTED+VERIFIED / IMPLEMENTED+PENDING_RUNTIME / BLOCKED with precise evidence; local schema/DAO/outbox/receipt/transfer/consent and actual dependency evidence + schema hash, meaningful read/write/rollback and guest/auth/merge chronology tests, exact final test XML counts/duration/commands/Lint delta. Distinguish unit/fake, Robolectric actual Room, actual Firebase emulator and physical device; honest pending limitations. Provide actual APK pair as artifacts, exact SHA and signer; attach new welcome preview/native screenshots if actually rendered, not claim original match otherwise. Explicit account sync pending and local-only receipts/no recovery after loss where unsynced, no background service promise. Include actual deployment/cutover compatibility (old V1 cannot read V2; rollback not destructive), no production deployment. Do NOT claim production-ready on compile-only evidence, do not push/version bump/modify general contract/launch next phase. After user review and validation, general architecture contract to be updated separately, linking preserved binding DESIGN_CONTRACT.md. Hard stop.
+END OF EXECUTION INSTRUCTIONS.
+
+APPENDIX A — 70 raw SHA-256 rows at exact pinned baseline (sha256sum -c compatible).
+ad3ed5a69c9b1e2c5d92ed5e01b9bd2bfdecf1545924144d11d94aaf2ea9c2b3  .env.example
+c012ae851b886ad154cd3e134734116b3bba62eb693ec046134e503e9e877620  .gitignore
+477180476e17d5492a4a712f0c862a3794ff7fee66831f08aa0c76d2e41233ac  app/build.gradle.kts
+1cf8c57e8f79c250b0af9c1a5a4edad71a5c348a79ab70243b6bae086c150ad2  app/proguard-rules.pro
+c6ef958cafb00dbec798a71f5be604e9cf56189676312bea40f63dd07ca0d674  app/src/androidTest/java/com/example/ExampleInstrumentedTest.kt
+d692fd2a12b93aa3af3c7c4d2d2b409e53bc27a57621f24af76336bd72df9646  app/src/androidTest/java/com/example/InvoiceV2EmulatorIntegrationTest.kt
+fc6c85a520f422fb78ed66428c2117f708b699d5ff0815508fadfc64c27f564e  app/src/main/AndroidManifest.xml
+02032c04b9a11b68de0a489eab9e2ad3a0afdc04c65a3b0c56af69023130ad59  app/src/main/java/com/example/auth/GoogleAuthHelper.kt
+2707950c26f314d3d772a23aade38e42c8e080bc90d49d3d1e3aed6d6b46e881  app/src/main/java/com/example/data/DashboardProjection.kt
+118c51756157366cafc8682a44250f07143ed1ac3119ecce45d9211f771bc75d  app/src/main/java/com/example/data/FawateeriRepository.kt
+c7896d06566dbbd871cdece863c5efc6d78a856adf30b3e8fc9b784775ac7554  app/src/main/java/com/example/data/FirestoreErrorHandler.kt
+0e6c0872a642d1a3fd4fd6850c2be77374e5bdf61a62aa3efd16e447af43364a  app/src/main/java/com/example/data/Formatters.kt
+4f99f18cf56ee50c22ecdb59dcfcb90bbe9961b30a93a761399b68f2fb2320c8  app/src/main/java/com/example/data/IncomeDataSource.kt
+ac26d218c98f6b17c1f22354e211ef697dae6870ea78d07eeba765a6bf8fe89a  app/src/main/java/com/example/data/InvoiceDataSource.kt
+cba2194df8d7a638219f3e676e0195a70fc13a3547990e4d1996f5db7aa8d44a  app/src/main/java/com/example/data/InvoiceDraft.kt
+dbb98abb291dde35085f8d97cfb58316d90499cdb87ba18e916d0f13b87c5f39  app/src/main/java/com/example/data/InvoiceV2Codec.kt
+21dfff387b7193478d75b3750e76c84ca6e53bd2ff54447ae20dffeb07aa58be  app/src/main/java/com/example/data/Models.kt
+d446bc15115b84f7f07cfc54473c497c8c8e4123e69037e3a85dbbadd439e37e  app/src/main/java/com/example/data/ReceiptAttachmentStore.kt
+5c41ab77c26954a1318021850c6fa8e250b8765a0f35a4f9dc2fcafc3f0b70b5  app/src/main/java/com/example/MainActivity.kt
+4ee4c8f13608c508c7b06149e9c97164d5f193d349eb488fed47ec7c2c5ff570  app/src/main/java/com/example/ui/AuthenticatedSessionState.kt
+723544339e194b4a59672b7745d480679f070fb134fe59b21ec09129c2a4d9c7  app/src/main/java/com/example/ui/components/BalanceCarousel.kt
+da19382491464e85970e54d822dcc440cd66f55ace5f9c515bb266321cc0ac5c  app/src/main/java/com/example/ui/components/InvoiceComponents.kt
+603a5bb028d5e657e5cebec55f143eabdbd96322c9783b03cc47c368f2a7d8a2  app/src/main/java/com/example/ui/components/StitchIcons.kt
+c2ef1edd0703257f0a355ed045ff9471318684d648cd677a3697a60b64aecb02  app/src/main/java/com/example/ui/FawateeriViewModel.kt
+e3b7d23a96cb6b6b9ee4dd7bd16c9fb8ffe1a8763e01c703b5c3dbef477d5c38  app/src/main/java/com/example/ui/screens/AnalyticsScreen.kt
+fe1546274400713e75b6840a80b6ac23d2fd7c8976773d2343f6c7d72d5259e1  app/src/main/java/com/example/ui/screens/AuthScreen.kt
+8f3797f7f8e89777025b5f9e1e44cef2a8dd80bb4a2987bc713ef4b1d3c8d2ea  app/src/main/java/com/example/ui/screens/HomeScreen.kt
+4ef63b1ebf72ac04fb294591db974d747368258a23c764592dc2a0df506c47ea  app/src/main/java/com/example/ui/screens/IncomeEntryScreen.kt
+f7a163b8aa8b03c378a6f70923072aa8727a9e1581f0ec3ba2f7d130d4a30b59  app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+d4b1659482992578680bab73b3ddd5eb5c40f3698fb5d175946a566b7b741c75  app/src/main/java/com/example/ui/theme/Color.kt
+0c73895c47a2f036c1afd486e430bad9cb7d69846d541b51fe77c5868b324798  app/src/main/java/com/example/ui/theme/Theme.kt
+e44a24725cfa44f98ff8328cf4ca2d3ce08e7131b70d16ecff0330870d2a22a0  app/src/main/java/com/example/ui/theme/Type.kt
+cefdc08ec2b8eebeec23d7dfe7de1c10684f16ae28ce7c49970ad86ad5ec6a6f  app/src/main/res/drawable/ic_launcher_background.xml
+6341d4fc7a133d5b0278679f8c07df6b082751ae9dea5a82652b48d1b0db9be6  app/src/main/res/drawable/ic_launcher_foreground.xml
+6d0988175971f41bdc83eadb144af3d84c40052fa125e90edbe7d89227be4b25  app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+6d0988175971f41bdc83eadb144af3d84c40052fa125e90edbe7d89227be4b25  app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+57681038afd005dcd260eabdd6d16619709c4a3fe20324362ea00e093e85b5fd  app/src/main/res/values/colors.xml
+5b1316d89ae3132185ace582992c3159b8d6fb9185a4321015b1264ae7e0c741  app/src/main/res/values/firebase_applet_config.xml
+b3bbae95a7f85fe604f10320959ff7c54097a4635488917cba9006a1159da0f7  app/src/main/res/values/strings.xml
+e8288b65767f4f28854d168c7b19c308579d3703bdf3fc26c2b266e19148f465  app/src/main/res/values/themes.xml
+34986e199b38e96a9fb97697867dd03bb591e8f48b70a76f71f7cfc4ae8994db  app/src/main/res/xml/backup_rules.xml
+f4ed523dd30dd96e6b2c7fce0ab18ec494a5f8fd659e0d5b756585b19ceda773  app/src/main/res/xml/data_extraction_rules.xml
+36d40684b1c43492d6f8fca4fce5677a0717d769318c6240a301737deea6bc6c  app/src/test/java/com/example/data/DashboardProjectionTest.kt
+00ffdf35065df8a15bf095b3fbf3582585f4c86e12eddc33b7f2358d7bdca256  app/src/test/java/com/example/data/EngineeringAuditContractTest.kt
+5b72487342308ad84c23151405f1d5747175232276069c37161b7ff82b1ae624  app/src/test/java/com/example/data/IncomeOperationContractTest.kt
+024fbb16cf9823f725bbc110f39a53ac79d291e832527d5e339c4fce8d40213a  app/src/test/java/com/example/data/InvoiceDraftTest.kt
+a27d33cfb9ebe0ce73b7dbd2030155cb6e7e3953c907a602c3bc18884d23ce42  app/src/test/java/com/example/data/InvoiceRepositoryContractTest.kt
+97c59e9bb425a67aa9beef65ec117bd69a6c4ce674425af7cd39a219382bf5e3  app/src/test/java/com/example/data/InvoiceV2CodecTest.kt
+953562d131e4c71d26271afa792c5abb2d5e6c7e1db96c093499c5f3520b0640  app/src/test/java/com/example/data/ReceiptAttachmentStoreTest.kt
+932fd6a109489e7c0704580b82584c72800544d4e0d4c6131ca931a2f7e5427c  app/src/test/java/com/example/ExampleRobolectricTest.kt
+23f42e47e120caa28734bae3302e7277bbd805e597302f7cb79354641d441cdb  app/src/test/java/com/example/ExampleUnitTest.kt
+4e17a7ca36d418e2a0a567b021a11fd46d813009a9777a943987d9557a1e8d0b  app/src/test/java/com/example/ui/AnalyticsScreenTest.kt
+950953608816cd87fd12a1957e36c92f5a5383dbfab7b18d2cb5c4e645d90098  app/src/test/java/com/example/ui/AuthenticatedShellStateTest.kt
+a6b88fa58bbc499a1252791b7fb81d0278e8bced57c6bc77f747f4463e13f937  app/src/test/java/com/example/ui/FawateeriHomeScreenTest.kt
+2ffdd51a21027f4989c4bc81aa910e0dd518982d24e938d85e129bb681413716  app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+29500ae8d9616ffcd11ed94dc75106ddcfc45d36e7ac50f37d585c387f450e7f  app/src/test/resources/robolectric.properties
+aae50bb56871bbe6495e5fad0c011ae00ba6da06678ed4b5f7299bbf296a7f54  build.gradle.kts
+54f77e8da05af4473e55a56b19054ba9238b7033d8c577843471a051810227c8  codemagic.yaml
+b37afafefae39622d2ea452084a58c96a5a7b034004e864ea54d1569bc9ef599  DESIGN_CONTRACT.md
+ad2de3a08c7aa0b52ecd145c77f75d56fbfc38ca197fbf1a9bc5241955c79b05  firebase-blueprint.json
+a4aaae5c1679868cd7402097cf3e59698cc2638f72ac9aa03c9aad1a4491f79a  firebase.json
+9de3a8cb7deb7e349490e83546534a28fa7f9bab6d06570566e9a3c0c66bf17f  firestore.h3b.test.js
+467ea08d061f5ea401a39d0aa112122dd810af338347459c320271b89166c33e  firestore.rules
+777a2cc95947533484fa752922c7a97e0a85023eb11d94b787a83df8419d04e0  firestore.test.js
+f46953b0506c51c9af9d2bba4e41d36a11f6b2e4e76cc064b73a794a61b248a5  gradle.properties
+18b622cd99b207e60c1289b3884e906a0e038c700cde9fa089047cea72bf50b6  gradle/libs.versions.toml
+a180163249c7252412ddaee1c7adcf59f6494b1183136f690fbd9a3b8aaed00e  gradle/wrapper/gradle-wrapper.properties
+5edc5b8e757f207e602eb31f4e4d9fad30c397ec1606e9f09f6fa11ea76bf8b0  metadata.json
+c8b217b02aa40629fbe19abed1ab3efdb7d1169de4ce1d45d4e7b484639457ff  public/assets/aistudio/My-Bills-Unified-Engineering-Correction-v1.0_c8b217b0.txt
+7c161076705164b8d33a87b81f43a01b40207ea4fb23d7227423ae68cff5950d  settings.gradle.kts
+
+APPENDIX B — 156 Git blob identities (sha1<TAB>raw size<TAB>mode<TAB>relative path).
+Verify exact raw bytes using standard Git blob header, not Git initialization. Mode from Git; check wrapper executable, don't chmod source to disguise drift.
+8609a88b1c3a806fd8a82a9d119b7f40d6fe0cba	388	100644	.env.example
+e797eda0b763beb023d8136e24a0c0c34e7e4863	352	100644	.gitignore
+070be4812b1e479f9f1441b88085e4aa53341351	6181	100644	DESIGN_CONTRACT.md
+796b96d1c402326528b4ba3c12ee9d92d0e212e9	7	100644	app/.gitignore
+66519208a888ec1e8e8706478d257b270724df22	5284	100644	app/build.gradle.kts
+f1b424510da51fd82143bc74a0a801ae5a1e2fcd	751	100644	app/proguard-rules.pro
+5e4660ceb7b7bfb2039aa32b62265ec955b4d63c	643	100644	app/src/androidTest/java/com/example/ExampleInstrumentedTest.kt
+e89a325b9038bb60a043cfb724c15e375ac69510	29168	100644	app/src/androidTest/java/com/example/InvoiceV2EmulatorIntegrationTest.kt
+5f71cbdd9fa0a583e90ef1c5ca36c9dec6a4a664	1078	100644	app/src/main/AndroidManifest.xml
+7a4a3ea2424c09fbe48d455aed1eaa94d9124835	11357	100644	app/src/main/assets/licenses/Material-Symbols-LICENSE.txt
+03af63b533942ef3bb9919f81138fde8824d4554	4384	100644	app/src/main/assets/licenses/Rubik-OFL.txt
+255aa858600f8e9ef3eb3c95bfdc3460d227562d	52668	100644	app/src/main/java/com/example/MainActivity.kt
+02570ee3431fef342ba133cb8c46bc146807e5ee	6080	100644	app/src/main/java/com/example/auth/GoogleAuthHelper.kt
+84f07985febe81f5065e20799000ad43bbe52cb8	27673	100644	app/src/main/java/com/example/data/DashboardProjection.kt
+bb61f1dd0a347bb9a4dec2fcdaee35ca966206b0	85324	100644	app/src/main/java/com/example/data/FawateeriRepository.kt
+9d861bfcb372bdd94be0368a0799d07b248a93ea	3383	100644	app/src/main/java/com/example/data/FirestoreErrorHandler.kt
+2c678114111b6bc94430286c836e30cacb3e7553	8840	100644	app/src/main/java/com/example/data/Formatters.kt
+49214c818ce9f0824b1662cfbd7db98d6cf4d8b1	11818	100644	app/src/main/java/com/example/data/IncomeDataSource.kt
+e39c5d799304b6d117ae9c99b5fc9741a49a7ea2	11456	100644	app/src/main/java/com/example/data/InvoiceDataSource.kt
+88c268cf60dbe1169e17d1f0f931f5f99cfaed50	33565	100644	app/src/main/java/com/example/data/InvoiceDraft.kt
+11a18652b130663b170b7163e433e3214137aa9c	41316	100644	app/src/main/java/com/example/data/InvoiceV2Codec.kt
+f55541e5ca9df587d96b921c0259b291851d72b8	12703	100644	app/src/main/java/com/example/data/Models.kt
+1bce6c2f2ac9e87b2f11b2df865b99f248de5711	14909	100644	app/src/main/java/com/example/data/ReceiptAttachmentStore.kt
+4b6148b0e119b6da8967f0da9d32faed6994b090	6392	100644	app/src/main/java/com/example/ui/AuthenticatedSessionState.kt
+2a42a40b830aafc29a6dd7736b49cc4452c09d2c	57528	100644	app/src/main/java/com/example/ui/FawateeriViewModel.kt
+faef05a7e77de7d2bc4292920dd4501541a3b692	33687	100644	app/src/main/java/com/example/ui/components/BalanceCarousel.kt
+e362830f05c426acafbd8f94681e3a729b85388a	13359	100644	app/src/main/java/com/example/ui/components/InvoiceComponents.kt
+cf59542e89b9b258cad9ced68fd1d3b2a1c784ac	11034	100644	app/src/main/java/com/example/ui/components/StitchIcons.kt
+36690ff8c93d7ec8bdd843075ee789d6f5521385	45128	100644	app/src/main/java/com/example/ui/screens/AnalyticsScreen.kt
+add94a2137c94d1a8ba6c5c29c163d8ad8628a92	10696	100644	app/src/main/java/com/example/ui/screens/AuthScreen.kt
+6fcb9d6bee589eb6e59bd98afcdeac40bbcb3f63	19121	100644	app/src/main/java/com/example/ui/screens/HomeScreen.kt
+ab230d269734546f5332464192014c1b077ee37d	35689	100644	app/src/main/java/com/example/ui/screens/IncomeEntryScreen.kt
+7b8f2e4b114a8d8fea7400960d90a54b0a3e2926	78150	100644	app/src/main/java/com/example/ui/screens/InvoiceEditorScreen.kt
+06086610fe52ac6b46baffdb7b9c77f0074ac61f	889	100644	app/src/main/java/com/example/ui/theme/Color.kt
+331a7a07439948eb904ddf2ee58c916a5fd09c5e	3028	100644	app/src/main/java/com/example/ui/theme/Theme.kt
+128eed69cdad3c4e7ea9b12e5a0fe2d199e4e3fc	4651	100644	app/src/main/java/com/example/ui/theme/Type.kt
+ed63388641a909c8f4cc0af5326ae2f5fed2d2c9	328006	100644	app/src/main/res/drawable/fawateeri_app_icon_1798194128953.jpg
+a4f0691e2590243e42aa608d265265a249cbad21	183	100644	app/src/main/res/drawable/ic_launcher_background.xml
+d3093114a4f0ff7574eaa416b7f04a150c1eb9d5	300	100644	app/src/main/res/drawable/ic_launcher_foreground.xml
+f6d7b744068e207fbd050763e9146af392c8d02b	212204	100644	app/src/main/res/font/rubik.ttf
+d070268210b4d9be2aedcc3141937ca02d0b343e	212244	100644	app/src/main/res/font/rubik_bold.ttf
+7022d0673a75da66e1a24cd3c8326d543bfb5763	212120	100644	app/src/main/res/font/rubik_medium.ttf
+31e8082c40a72607b8bd8f9965d666019830a2a3	212148	100644	app/src/main/res/font/rubik_semibold.ttf
+b3e26b4c60c27edeec7775191674317dd7a9f652	344	100644	app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+b3e26b4c60c27edeec7775191674317dd7a9f652	344	100644	app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+768d2a103ba1ce7319b87e23d3c3aeef30c55719	11435	100644	app/src/main/res/mipmap-hdpi/ic_launcher.png
+0f9f4f3cb33c91a91ecd1d6f1093073c651fe1a5	11813	100644	app/src/main/res/mipmap-hdpi/ic_launcher_round.png
+e865b4f3f2dcaa26ec5189bfff065682dbe10c17	9521	100644	app/src/main/res/mipmap-mdpi/ic_launcher.png
+6dbb960deb6b63047f92f608079ffe7754df0e7f	9773	100644	app/src/main/res/mipmap-mdpi/ic_launcher_round.png
+80ab2de15421875d4d82430e82a7a4939332518f	13519	100644	app/src/main/res/mipmap-xhdpi/ic_launcher.png
+48af555b625b6d0a7dedc6af3754d288b4add5e3	14042	100644	app/src/main/res/mipmap-xhdpi/ic_launcher_round.png
+aec4c058b2b1bfc69a8814171cf28bc6ed4c8cb3	21008	100644	app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+895ba586a26dd419a71d919b0a253cb7603ed1f6	21168	100644	app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
+e0bcdb02c1a4702b6cfeae9737445cf6f8b49fdc	32394	100644	app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+06aa0a218664ba764a27daed9f3564f1b3684fe9	31576	100644	app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
+ca1931bca99e3b8a4c753ae1a1c41428e5622484	379	100644	app/src/main/res/values/colors.xml
+24fae333b7189e65f8937a7985f001811f158430	205	100644	app/src/main/res/values/firebase_applet_config.xml
+a732391b0b09b5965c4f4baf29bf1d433e101171	11723	100644	app/src/main/res/values/strings.xml
+839cd4876f53e1e53fcc6ee891394bf3915ef573	155	100644	app/src/main/res/values/themes.xml
+29a2d885621b90677193da1c1fab8363c3417370	562	100644	app/src/main/res/xml/backup_rules.xml
+813c6c981d6b99f3442f279fd465d009fc57631d	1037	100644	app/src/main/res/xml/data_extraction_rules.xml
+72d6abd4d8a115be0504bf9ba5bd7354a3bcabbc	614	100644	app/src/test/java/com/example/ExampleRobolectricTest.kt
+e8edd2c5ce97e52b2aec4264020ba783c24e451d	325	100644	app/src/test/java/com/example/ExampleUnitTest.kt
+32dc16b86c9e94c50cde6acc8a07f9c758e7f3e2	33807	100644	app/src/test/java/com/example/data/DashboardProjectionTest.kt
+46fe0418437b5eb11f1b309676935607782e4b8f	35453	100644	app/src/test/java/com/example/data/EngineeringAuditContractTest.kt
+0269c9af6792d261d9ce578355408abb9c58dbd7	24661	100644	app/src/test/java/com/example/data/IncomeOperationContractTest.kt
+1f6f698703bfd72e730450a98d602594ebc41a6a	20090	100644	app/src/test/java/com/example/data/InvoiceDraftTest.kt
+752a2d75530d57edc5e231891a1231db26471a46	72811	100644	app/src/test/java/com/example/data/InvoiceRepositoryContractTest.kt
+58131b89e160f423106d90d02dc20c32747dc10c	18789	100644	app/src/test/java/com/example/data/InvoiceV2CodecTest.kt
+ce4800c5a39be1101efcd8e6c85ccb9f3344a1b2	7938	100644	app/src/test/java/com/example/data/ReceiptAttachmentStoreTest.kt
+316597694aa2e3727507e3e054695faed694384c	12878	100644	app/src/test/java/com/example/ui/AnalyticsScreenTest.kt
+14eb0acf694ae49b54bbe5004dd50296d5caf281	27254	100644	app/src/test/java/com/example/ui/AuthenticatedShellStateTest.kt
+843a5e76e9be66a573383c3adfcf0bb0a2b134d4	15225	100644	app/src/test/java/com/example/ui/FawateeriHomeScreenTest.kt
+65784cbff0217c77c430df0a8a6148149b68c7dc	24466	100644	app/src/test/java/com/example/ui/InvoiceEditorScreenTest.kt
+5a5bd332018f42276a65b34fd30daca666017c7f	102	100644	app/src/test/resources/robolectric.properties
+a0be215ded5e16d0df2d57ded20f8f2fbec65583	361	100644	build.gradle.kts
+0ea4d5f4988b531cee06e89fc4b5f994d452515e	34893	100644	codemagic.yaml
+b18d76f865fa0ba1eaecf9111eeceafcac966edf	40160	100644	design/___________Home.html
+181b99e47274452b796644420beb157ed25f3a99	86	100644	design/prompt.txt
+1aa2a4adc644442fcd5ca61e08e5735e0fd6985c	7797	100644	design/stitch/README.md
+848ab61723469530750ce1450be5f03815b2a56e	6028	100644	design/stitch/SHA256SUMS
+5cfae3e8355a3877713efcf10c0cf0d9f5f7ce92	9103	100644	design/stitch/design_system.md
+2ad6ac8f33447102519c86577de2d01d8c4509bf	1310	100644	design/stitch/fonts/rubik/METADATA.pb
+03af63b533942ef3bb9919f81138fde8824d4554	4384	100644	design/stitch/fonts/rubik/OFL.txt
+d070268210b4d9be2aedcc3141937ca02d0b343e	212244	100644	design/stitch/fonts/rubik/Rubik-Bold.ttf
+7022d0673a75da66e1a24cd3c8326d543bfb5763	212120	100644	design/stitch/fonts/rubik/Rubik-Medium.ttf
+f6d7b744068e207fbd050763e9146af392c8d02b	212204	100644	design/stitch/fonts/rubik/Rubik-Regular.ttf
+31e8082c40a72607b8bd8f9965d666019830a2a3	212148	100644	design/stitch/fonts/rubik/Rubik-SemiBold.ttf
+a59aeb632df494345a542697c357f608875481b0	359804	100644	design/stitch/fonts/rubik/Rubik[wght].ttf
+686ac8596dabe76fd89bb02371302fc456599e68	728	100644	design/stitch/fonts/rubik/upstream_info.md
+7a4a3ea2424c09fbe48d455aed1eaa94d9124835	11357	100644	design/stitch/icons/material-symbols-rounded/LICENSE.txt
+1cc5bf2da61ced6db63f45346b807b0cc7d6c4f4	335	100644	design/stitch/icons/material-symbols-rounded/add_24px.svg
+a5c0dc24068e2621a07d4823f86b884b8f2059a4	767	100644	design/stitch/icons/material-symbols-rounded/add_a_photo_24px.svg
+9c7e26e02b239bef29593e73a89f3805e3398c63	330	100644	design/stitch/icons/material-symbols-rounded/arrow_forward_24px.svg
+bc4f6bb44933557ac2ca58e55f311930bce68218	458	100644	design/stitch/icons/material-symbols-rounded/bar_chart_24px.svg
+4784b61a2a395fede311dc711147a7855bb1304f	281	100644	design/stitch/icons/material-symbols-rounded/battery_full_24px.svg
+72dcdd2a19f060394b691bcd1cee217bf2b6f04b	335	100644	design/stitch/icons/material-symbols-rounded/bolt_24px.svg
+4d6bc8047414da53620f403d1875f75617b2dbc6	627	100644	design/stitch/icons/material-symbols-rounded/category_24px.svg
+f23d34a7e80b1a4ed28c5c921594c48855de5124	254	100644	design/stitch/icons/material-symbols-rounded/check_24px.svg
+fa86f2ef9f9ec0658e9fef410885eb24a9da839a	526	100644	design/stitch/icons/material-symbols-rounded/check_circle_24px.svg
+5f4bcd7b7baf2465c5be066b338044207895c001	464	100644	design/stitch/icons/material-symbols-rounded/checkroom_24px.svg
+8dfbd2b1d29dc6a2f558e80421cc5aa519ef603d	555	100644	design/stitch/icons/material-symbols-rounded/cleaning_services_24px.svg
+39564340841c09e98c1c21526c42060630dca231	331	100644	design/stitch/icons/material-symbols-rounded/close_24px.svg
+ee5fdf3c4b345775d5fcb8be5192455a45fde211	726	100644	design/stitch/icons/material-symbols-rounded/directions_bus_24px.svg
+13835e4bb1f35ceb321a156b90741d22d9d69034	376	100644	design/stitch/icons/material-symbols-rounded/edit_24px.svg
+cbbbb54b1cb7aa9a5c293acb75faf8d9b36be8f2	261	100644	design/stitch/icons/material-symbols-rounded/expand_less_24px.svg
+7915770846ebaa2a2667059535a96c18383dc83e	261	100644	design/stitch/icons/material-symbols-rounded/expand_more_24px.svg
+4907ad69144a66dc81ae591d983d999579dcf5e8	571	100644	design/stitch/icons/material-symbols-rounded/medical_services_24px.svg
+649b500f090594e3c86e269a2532c66afdc5d7d8	522	100644	design/stitch/icons/material-symbols-rounded/photo_camera_24px.svg
+86e99d2b4b0eda0396cea24aba6337ce268870a7	991	100644	design/stitch/icons/material-symbols-rounded/receipt_long_24px.svg
+f38d2aa0f83adb0b42ffd7df14be8135b8b2d3ce	387	100644	design/stitch/icons/material-symbols-rounded/search_24px.svg
+01e014d635c0b53b84012dd0beab44260898cbcb	441	100644	design/stitch/icons/material-symbols-rounded/shopping_basket_24px.svg
+f7ee340ffcccd7fe1a3b28ea6398a747312c0391	435	100644	design/stitch/icons/material-symbols-rounded/signal_cellular_alt_24px.svg
+0902a39b7dca4d95cc3340361b7230f5be5fcbab	547	100644	design/stitch/icons/material-symbols-rounded/swap_vert_24px.svg
+a0cace8cbcf5961f910c145e2d59061985ff7ed2	558	100644	design/stitch/icons/material-symbols-rounded/wifi_24px.svg
+71ea477c6129b8ddf1dfe0d6ebb17f77b8d9f8bb	519939	100644	design/stitch/inspiration/reference-01/screen.png
+d3a9ea2e9451122543cbfcf7f17411cd5c540e71	161251	100644	design/stitch/inspiration/reference-02/screen.png
+b7d96bcccfa32953d1cbd15ca73bd64b4441993f	38444	100644	design/stitch/screens/analytics-monthly/code.html
+bd7c19b307bbf01e6314687442fad41b9a612ebb	60240	100644	design/stitch/screens/analytics-monthly/screen.png
+43661096c0335b66577ece4140baa6965849052a	38604	100644	design/stitch/screens/analytics-spending-trend/code.html
+fdca66c9ab69558f666fe29ccc396379cb19f715	58543	100644	design/stitch/screens/analytics-spending-trend/screen.png
+1d89ab49e0c142a2f722ffda875d0b90f9e468e8	26988	100644	design/stitch/screens/analytics-weekly/code.html
+0ab6d31418e2a3915d73d423dc1f03393a567dea	24036	100644	design/stitch/screens/analytics-weekly/screen.png
+d17e2d76f82fa6b1a35bb9983e7c664809677c7d	40136	100644	design/stitch/screens/home/code.html
+f3c831fc9ae86d28454bc283f7516bba466b7b6c	76639	100644	design/stitch/screens/home/screen.png
+06ad424640cdd2a8250bad8efbc97b36818071e5	16196	100644	design/stitch/screens/income-entry/code.html
+b41548f23672a77afb9348319f8cfa5127f17f5e	28304	100644	design/stitch/screens/income-entry/screen.png
+1e0ea1a6aa5ea96a47d6fa5a33a5c1a2fad5ca6b	40222	100644	design/stitch/screens/income-history/code.html
+01cf48e5597c1acaab59f8f58741334ecfb1bf8d	76660	100644	design/stitch/screens/income-history/screen.png
+709a3a5026f90f96d16204e406ae7334c45638d3	20066	100644	design/stitch/screens/invoice-editor-category-selection/code.html
+d474b223565ebeacc4d1bbedbc0e826424157e90	48909	100644	design/stitch/screens/invoice-editor-category-selection/screen.png
+1d329644750a2e5c99f8c6aa9eb621e96b290def	38137	100644	design/stitch/screens/invoice-editor-collapsed/code.html
+a9e22733b3c9de71617009bbbf0700ccd371c177	41542	100644	design/stitch/screens/invoice-editor-collapsed/screen.png
+718945a68074de5a384642da39320ebb5a57ed11	39671	100644	design/stitch/screens/invoice-editor-expanded-analysis/code.html
+8658335bfc3cfc7aba61718d1794d1651780f5af	51871	100644	design/stitch/screens/invoice-editor-expanded-analysis/screen.png
+3ce1d6461fcf15d3dd790b097301027a5049db9e	9864	100644	firebase-blueprint.json
+858a295606b3d3085bd4fe5e34db6d050dbf7b94	348	100644	firebase.json
+af20ea0112ab3b48acd6ef8e7bb8dc9bcf4745b4	32952	100644	firestore.h3b.test.js
+94a32bd0faf635ea6810c4886fd8d0061a20600d	17685	100644	firestore.rules
+247150b2c6bf72aab765025e796c43461b3293cb	65129	100644	firestore.test.js
+bf26ee594cd72b1b12305714ccc42eed92e58f73	1546	100644	gradle.properties
+d1f3b3445395bf86ea41dec5e119fddf1270ff4f	6979	100644	gradle/libs.versions.toml
+61285a659d17295f1de7c53e24fdf13ad755c379	46175	100644	gradle/wrapper/gradle-wrapper.jar
+37f78a6af8379e9ac907b8527c9c68807bf42d20	252	100644	gradle/wrapper/gradle-wrapper.properties
+adff685a0348c64b2b64f0b302f1f82b28eeaaea	8618	100755	gradlew
+e509b2dd8fe5579a5954a2c28633ad914cd1c225	2896	100644	gradlew.bat
+5a0a7fa64189fe2cb933b588706f379da4097c9b	326	100644	metadata.json
+ed19f81df9b05ff5e4ef8588a410ad90fbeb495a	4624	100644	public/assets/aistudio/My-Bills-Codemagic-Firebase-Preflight-H1-v1.0_6d188a62.txt
+cfecd8d4b0499e08d3fbcf7f84d391403fbb7335	16290	100644	public/assets/aistudio/My-Bills-Firestore-H2-Execution-v1.0_075099d6.txt
+6ed4f84133072a51bac599636305e0b8c40377c0	21587	100644	public/assets/aistudio/My-Bills-H3-A-Architecture-Feasibility-v1.0_bfc6d552.txt
+a2ece451baf1b63ad5b0dc47c6c9116a8bcb1a7c	1627	100644	public/assets/aistudio/My-Bills-H3-A-Artifact-Recovery_3968be34.txt
+75c8c816b2b0fd345389a857a2faac6c1d24d4d5	46669	100644	public/assets/aistudio/My-Bills-H3-B-Execution-v1.0_b522ea18.txt
+3c61378433f7fc500914ad72ca7a7c8cec5ad275	43760	100644	public/assets/aistudio/My-Bills-H3-B-H1-Execution-v1.0_0a2d4140.txt
+9ba7d939dafb2820a0e8bb9205cf1afbf23b6a92	29036	100644	public/assets/aistudio/My-Bills-Original-Design-Implementation-v1.0_aa79936c.txt
+5b7907a6a55a5daf771dc2093740af9130e0093a	63216	100644	public/assets/aistudio/My-Bills-Unified-Engineering-Correction-v1.0_c8b217b0.txt
+117bf5083d9366c5d1348a6273150ae037ce8704	549	100644	settings.gradle.kts
+END OF CONTRACT

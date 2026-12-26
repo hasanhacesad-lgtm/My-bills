@@ -143,12 +143,35 @@
     <!-- Auth & Account -->
     <string name="auth_welcome_title">فواتيري</string>
     <string name="auth_welcome_subtitle">سجّل مدفوعاتك اليومية، تتبع دخلك الشهري والأسبوعي، وابقَ على اطلاع برصيدك المتبقي من أي جهاز.</string>
-    <string name="auth_sign_in_google">تسجيل الدخول عبر Google</string>
-    <string name="auth_feature_sync">مزامنة سحابية فورية وآمنة</string>
+    <string name="auth_continue_guest">متابعة دون حساب</string>
+    <string name="auth_sign_in_google">تسجيل الدخول باستخدام Google</string>
+    <string name="auth_guest_local_disclosure">بيانات الوضع المحلي تُحفظ على هذا الجهاز فقط وقد تُفقد عند حذف التطبيق. يمكنك تسجيل الدخول لاحقاً للمزامنة.</string>
+    <string name="auth_feature_sync">مزامنة سحابية اختيارية عند تسجيل الدخول</string>
     <string name="auth_feature_balance">تتبع فوري للرصيد والدخل</string>
     <string name="auth_feature_analytics">تحليلات مصنّفة لكل فاتورة</string>
     <string name="account_sign_out">تسجيل الخروج</string>
     <string name="account_menu_cd">الحساب</string>
+    <string name="guest_mode_label">الوضع المحلي (دون حساب)</string>
+    <string name="guest_sign_in_for_sync">تسجيل الدخول للمزامنة</string>
+    <string name="guest_saved_local_toast">تم الحفظ على هذا الجهاز</string>
+    <string name="sync_status_synced">متزامن</string>
+    <string name="sync_status_pending">بانتظار المزامنة</string>
+    <string name="sync_status_syncing">جارٍ المزامنة…</string>
+    <string name="sync_status_conflict">يوجد تعارض في المزامنة</string>
+    <string name="sync_retry_now">مزامنة الآن</string>
+    <string name="guest_transfer_menu_action">نقل بيانات الضيف إلى هذا الحساب</string>
+    <string name="guest_transfer_dialog_title">نقل بياناتك المحلية إلى هذا الحساب؟</string>
+    <string name="guest_transfer_dialog_body">لديك %1$d فاتورة و%2$d سجل دخل (و%3$d صور إيصالات محلية) على هذا الجهاز. سيتم دمجها بالإضافة دون استبدال بيانات حسابك الحالية أو تغيير دورتك النشطة.</string>
+    <string name="guest_transfer_confirm">نقل البيانات</string>
+    <string name="guest_transfer_later">ليس الآن</string>
+    <string name="guest_transfer_progress_title">جارٍ نقل بياناتك المحلية…</string>
+    <string name="guest_transfer_progress_counts">%1$d من %2$d</string>
+    <string name="guest_transfer_cancel">إيقاف مؤقت</string>
+    <string name="guest_transfer_result_title">حالة نقل البيانات</string>
+    <string name="guest_transfer_ok">حسناً</string>
+    <string name="conflict_restore_original_invoice">استعادة المسودة الأصلية</string>
+    <string name="conflict_restore_original_income">استعادة البيانات الأصلية</string>
+    <string name="editor_staging_receipt">جارٍ تجهيز الصورة محلياً…</string>
 
     <!-- Empty & Error States -->
     <string name="empty_invoices_title">لا توجد فواتير بعد</string>

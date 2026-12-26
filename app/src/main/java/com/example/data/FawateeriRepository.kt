@@ -1684,6 +1684,100 @@ class FawateeriRepository internal constructor(
         expectedSubmittedIntent = expectedSubmittedIntent,
     ).map { }
 
+    /**
+     * Narrow historical income commit used strictly for consented Guest-to-Account transfer:
+     * writes `/users/{uid}/incomes/{incomeId}` with exact cents and idempotent CAS replay protection
+     * WITHOUT modifying `/users/{uid}.selectedPeriod`.
+     */
+    suspend fun addHistoricalIncomeOnly(
+        userId: String,
+        amount: Double,
+        periodType: CyclePeriod,
+        cycleLabel: String,
+        cycleStartLabel: String,
+        source: String?,
+        recordedAtMs: Long,
+        pendingIncomeId: String,
+        expectedSubmittedIntent: NormalizedIncomeCreateIntent? = null,
+    ): Result<String> {
+        val docPath = "users/$userId/incomes/$pendingIncomeId"
+        return try {
+            val uid = requireUserId(userId)
+            require(InvoiceV2Codec.isValidId(pendingIncomeId)) { "Invalid pendingIncomeId" }
+            val currentIntent = normalizeIncomeCreateIntent(
+                amount = amount,
+                periodType = periodType,
+                cycleLabel = cycleLabel,
+                cycleStartLabel = cycleStartLabel,
+                source = source,
+                recordedAtMs = recordedAtMs,
+            )
+            val originalIntent = expectedSubmittedIntent ?: currentIntent
+            val dataSource = requireIncomeDataSource()
+
+            requireUserId(uid)
+            val lookup = dataSource.getIncomeResult(uid, pendingIncomeId, fromServer = true)
+            requireUserId(uid)
+            if (lookup.isFromCache || lookup.hasPendingWrites) {
+                throw InvoiceAuthoritativeReadException(
+                    "تعذر التحقق من سجل الدخل التاريخي على الخادم؛ تحقق من الاتصال وحاول مرة أخرى."
+                )
+            }
+            val existingDoc = lookup.document
+            if (existingDoc != null) {
+                if (existingDoc.isFromCache || existingDoc.hasPendingWrites) {
+                    throw InvoiceAuthoritativeReadException(
+                        "تعذر التحقق من سجل الدخل التاريخي على الخادم؛ تحقق من الاتصال وحاول مرة أخرى."
+                    )
+                }
+                val decodedExisting = decodeIncomeRecordStrict(existingDoc, uid)
+                val persistedIntent = buildPersistedIncomeIntent(decodedExisting)
+                    ?: throw IncomeDataIntegrityException(pendingIncomeId, "incomplete_persisted_income")
+                if (persistedIntent == originalIntent && persistedIntent == currentIntent) {
+                    return Result.success(pendingIncomeId)
+                }
+                throw InvoiceConflictException(
+                    "تم حفظ سجل دخل مسبقاً بنفس المعرف ببيانات مختلفة؛ تم إيقاف الكتابة."
+                )
+            } else if (expectedSubmittedIntent != null && currentIntent != expectedSubmittedIntent) {
+                throw InvoiceConflictException(
+                    "تغيّرت بيانات سجل الدخل المنقول عن النسخة الأصلية؛ تم إيقاف الكتابة."
+                )
+            }
+
+            val payload = encodeIncomePayload(uid, originalIntent)
+            requireUserId(uid)
+            dataSource.commitHistoricalIncomeOnly(
+                uid = uid,
+                incomeId = pendingIncomeId,
+                incomePayload = payload,
+                verifyBeforeCommit = { existingInTx ->
+                    if (existingInTx == null) {
+                        true
+                    } else {
+                        val decoded = decodeIncomeRecordStrict(existingInTx, uid)
+                        val persisted = buildPersistedIncomeIntent(decoded)
+                            ?: throw IncomeDataIntegrityException(pendingIncomeId, "incomplete_persisted_income")
+                        if (persisted == originalIntent && persisted == currentIntent) {
+                            false
+                        } else {
+                            throw InvoiceConflictException(
+                                "تم حفظ سجل دخل مسبقاً بنفس المعرف ببيانات مختلفة؛ تم إيقاف الكتابة."
+                            )
+                        }
+                    }
+                },
+            )
+            requireUserId(uid)
+            Result.success(pendingIncomeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (db != null) handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteIncome(
         userId: String,
         incomeId: String,

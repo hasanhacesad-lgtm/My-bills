@@ -157,6 +157,7 @@ data class PendingIncomeStatusUiState(
     val message: String,
     val canRetryPreferenceOnly: Boolean = false,
     val canStartNewIncome: Boolean = false,
+    val canRestoreOriginal: Boolean = false,
 )
 
 /**

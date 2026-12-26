@@ -348,4 +348,147 @@ object ReceiptAttachmentStore {
         if (!isContainedNonSymlinkFile(uidDir, file)) return false
         return file.delete()
     }
+
+    data class StagedReceiptMetadata(
+        val opaqueRef: String,
+        val localId: String,
+        val relativePath: String,
+        val sha256: String,
+        val sizeBytes: Long,
+        val mimeType: String,
+    )
+
+    private fun mimeTypeForExt(ext: String): String = when (ext.lowercase()) {
+        "jpg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "application/octet-stream"
+    }
+
+    internal fun computeFileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun stagePickedImageWithMetadata(
+        context: Context,
+        ownerScopeId: String,
+        sourceUri: Uri,
+    ): Result<StagedReceiptMetadata> {
+        return try {
+            require(ownerScopeId.isNotBlank()) { "Owner scope ID required" }
+            val scheme = sourceUri.scheme?.lowercase()
+            require(scheme == "content") { "Only Android Photo Picker content:// URIs are accepted" }
+            val inputStream = context.contentResolver.openInputStream(sourceUri)
+                ?: return Result.failure(IllegalStateException("تعذر قراءة الصورة المختارة"))
+            inputStream.use { stream ->
+                stageFromInputStreamWithMetadata(
+                    filesDir = context.filesDir,
+                    ownerScopeId = ownerScopeId,
+                    stream = stream,
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    internal fun stageFromInputStreamWithMetadata(
+        filesDir: File,
+        ownerScopeId: String,
+        stream: java.io.InputStream,
+    ): Result<StagedReceiptMetadata> {
+        val stagedRefResult = stageFromInputStream(
+            filesDir = filesDir,
+            uid = ownerScopeId,
+            stream = stream,
+        )
+        val opaqueRef = stagedRefResult.getOrElse { return Result.failure(it) }
+        val match = LOCAL_REF_REGEX.matchEntire(opaqueRef)
+            ?: return Result.failure(IllegalStateException("Invalid staged receipt reference"))
+        val scopeHash = match.groupValues[1]
+        val token = match.groupValues[2]
+        val ext = match.groupValues[3]
+        val fileName = "$token.$ext"
+        val ownerDir = uidReceiptsDir(filesDir, ownerScopeId)
+        val file = File(ownerDir, fileName)
+        if (!file.exists() || !isContainedNonSymlinkFile(ownerDir, file)) {
+            return Result.failure(SecurityException("Staged receipt failed containment check"))
+        }
+        return Result.success(
+            StagedReceiptMetadata(
+                opaqueRef = opaqueRef,
+                localId = token,
+                relativePath = "$ROOT_DIR_NAME/$scopeHash/$fileName",
+                sha256 = computeFileSha256(file),
+                sizeBytes = file.length(),
+                mimeType = mimeTypeForExt(ext),
+            )
+        )
+    }
+
+    /**
+     * Resolves an owned local-receipt file directly from [filesDir] without requiring Context.
+     */
+    internal fun resolveOwnedLocalFile(
+        filesDir: File,
+        ownerScopeId: String,
+        rawRef: String?,
+    ): File? {
+        if (ownerScopeId.isBlank() || rawRef.isNullOrBlank()) return null
+        val trimmed = rawRef.trim()
+        val match = LOCAL_REF_REGEX.matchEntire(trimmed) ?: return null
+        if (match.groupValues[1] != uidScopeHash(ownerScopeId)) return null
+        val fileName = "${match.groupValues[2]}.${match.groupValues[3]}"
+        val ownerDir = uidReceiptsDir(filesDir, ownerScopeId)
+        val file = File(ownerDir, fileName)
+        if (!file.exists() || !file.isFile || file.length() <= 0L || file.length() > MAX_RECEIPT_BYTES) {
+            return null
+        }
+        if (!isContainedNonSymlinkFile(ownerDir, file)) return null
+        if (!validateDecodedImageBounds(file)) return null
+        return file
+    }
+
+    /**
+     * Copies a verified local receipt file from [sourceOwnerScopeId] into [targetOwnerScopeId]'s
+     * private directory under a new target-scoped opaque ref, keeping the source file intact.
+     */
+    internal fun copyVerifiedReceiptToOwner(
+        filesDir: File,
+        sourceOwnerScopeId: String,
+        sourceRef: String,
+        targetOwnerScopeId: String,
+    ): Result<StagedReceiptMetadata> {
+        return try {
+            require(sourceOwnerScopeId.isNotBlank() && targetOwnerScopeId.isNotBlank()) {
+                "Source and target owner scope IDs are required"
+            }
+            val sourceFile = resolveOwnedLocalFile(filesDir, sourceOwnerScopeId, sourceRef)
+                ?: return Result.failure(IllegalStateException("ملف صورة الإيصال المحلي غير متوفر للنقل"))
+            val expectedSha = computeFileSha256(sourceFile)
+            val copied = sourceFile.inputStream().use { stream ->
+                stageFromInputStreamWithMetadata(
+                    filesDir = filesDir,
+                    ownerScopeId = targetOwnerScopeId,
+                    stream = stream,
+                )
+            }.getOrElse { return Result.failure(it) }
+            if (copied.sha256 != expectedSha) {
+                deleteLocalReceiptIfOwned(filesDir, targetOwnerScopeId, copied.opaqueRef)
+                return Result.failure(IllegalStateException("فشل التحقق من سلامة نسخة صورة الإيصال"))
+            }
+            Result.success(copied)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

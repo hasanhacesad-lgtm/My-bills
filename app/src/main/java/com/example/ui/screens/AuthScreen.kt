@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +28,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,17 +45,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
-import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.theme.FawateeriThemeExtras
 
+/**
+ * Optional welcome choice screen (no unsolicited auto sign-in prompt on launch — R4).
+ *
+ * - Primary CTA: "متابعة دون حساب" (offline-first local Guest mode).
+ * - Secondary CTA: "تسجيل الدخول باستخدام Google" (explicit interactive sign-in only).
+ * - Clear Arabic local-only / uninstall-risk disclosure.
+ */
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
     modifier: Modifier = Modifier,
+    onContinueAsGuest: (() -> Unit)? = null,
+    onGoogleSignInOverride: (() -> Unit)? = null,
+    onBeginGoogleSignInAction: (() -> Long)? = null,
+    isGoogleSignInActionStillCurrent: ((Long) -> Boolean)? = null,
+    onExplicitGoogleAuthSuccess: ((Long) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -62,23 +75,7 @@ fun AuthScreen(
     val extras = FawateeriThemeExtras.colors
 
     var isLoading by remember { mutableStateOf(false) }
-    var isAutoChecking by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                isAutoChecking = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isAutoChecking = false
-            },
-            scope = scope,
-        )
-    }
 
     Box(
         modifier = modifier
@@ -93,7 +90,7 @@ fun AuthScreen(
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Obsidian Brand Hero Card matching Stitch aesthetic
             Surface(
@@ -173,7 +170,9 @@ fun AuthScreen(
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = extras.surfaceElevated,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_error_banner"),
                 ) {
                     Text(
                         text = errorMessage ?: "",
@@ -184,53 +183,166 @@ fun AuthScreen(
                 }
             }
 
-            Button(
-                onClick = {
-                    errorMessage = null
-                    isLoading = true
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
-                        },
-                        scope = scope,
-                        onAuthCancelled = {
-                            isLoading = false
-                        },
-                    )
-                },
-                enabled = !isLoading && !isAutoChecking,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = extras.surfacePure,
-                    disabledContainerColor = extras.charcoal,
-                    disabledContentColor = extras.muted,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("google_sign_in_button"),
-            ) {
-                if (isLoading || isAutoChecking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = extras.surfacePure,
-                        strokeWidth = 2.5.dp,
-                    )
-                } else {
+            // Primary CTA: Continue without account (offline Guest mode)
+            if (onContinueAsGuest != null) {
+                Button(
+                    onClick = {
+                        errorMessage = null
+                        isLoading = false
+                        onContinueAsGuest()
+                    },
+                    enabled = !isLoading,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = extras.surfacePure,
+                        disabledContainerColor = extras.charcoal,
+                        disabledContentColor = extras.muted,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("continue_guest_button"),
+                ) {
                     Text(
-                        text = stringResource(R.string.auth_sign_in_google),
+                        text = stringResource(R.string.auth_continue_guest),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     )
                 }
             }
+
+            // Secondary CTA: Explicit Google Sign-In
+            if (onContinueAsGuest != null) {
+                OutlinedButton(
+                    onClick = {
+                        errorMessage = null
+                        if (onGoogleSignInOverride != null) {
+                            onGoogleSignInOverride()
+                        } else {
+                            isLoading = true
+                            val token = onBeginGoogleSignInAction?.invoke() ?: 0L
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    if (onExplicitGoogleAuthSuccess != null) {
+                                        onExplicitGoogleAuthSuccess(token)
+                                    } else {
+                                        onAuthSuccess()
+                                    }
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isLoading = false
+                                },
+                                isActionStillActive = {
+                                    isGoogleSignInActionStillCurrent?.invoke(token) ?: true
+                                },
+                            )
+                        }
+                    },
+                    enabled = !isLoading,
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, extras.charcoal),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("google_sign_in_button"),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.5.dp,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.auth_sign_in_google),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    onClick = {
+                        errorMessage = null
+                        if (onGoogleSignInOverride != null) {
+                            onGoogleSignInOverride()
+                        } else {
+                            isLoading = true
+                            val token = onBeginGoogleSignInAction?.invoke() ?: 0L
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    if (onExplicitGoogleAuthSuccess != null) {
+                                        onExplicitGoogleAuthSuccess(token)
+                                    } else {
+                                        onAuthSuccess()
+                                    }
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isLoading = false
+                                },
+                                isActionStillActive = {
+                                    isGoogleSignInActionStillCurrent?.invoke(token) ?: true
+                                },
+                            )
+                        }
+                    },
+                    enabled = !isLoading,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = extras.surfacePure,
+                        disabledContainerColor = extras.charcoal,
+                        disabledContentColor = extras.muted,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("google_sign_in_button"),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = extras.surfacePure,
+                            strokeWidth = 2.5.dp,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.auth_sign_in_google),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+            }
+
+            // Concise honest Arabic local-only / uninstall-risk disclosure
+            Text(
+                text = stringResource(R.string.auth_guest_local_disclosure),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .testTag("guest_local_disclosure_text"),
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
         }

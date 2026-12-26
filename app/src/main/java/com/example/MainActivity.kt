@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -63,30 +65,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.authStateFlow
+import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.data.CyclePeriod
 import com.example.data.DashboardData
-import com.example.data.FawateeriRepository
 import com.example.data.IncomeDeleteTarget
 import com.example.data.Invoice
 import com.example.data.InvoiceEditBase
 import com.example.data.InvoiceSortOrder
-import com.example.data.ReceiptAttachmentStore
 import com.example.data.ValidatedInvoiceSnapshot
+import com.example.data.sync.AccountSyncBadgeState
 import com.example.ui.AuthenticatedRoute
 import com.example.ui.FawateeriUiState
 import com.example.ui.FawateeriViewModel
+import com.example.ui.GuestTransferUiState
 import com.example.ui.IncomeEntryDraftState
 import com.example.ui.InvoiceEditorDraftState
 import com.example.ui.PendingCreateConflictUiState
 import com.example.ui.PendingIncomeStatusUiState
+import com.example.ui.WorkspaceRouteState
+import com.example.ui.WorkspaceSessionHostViewModel
 import com.example.ui.components.FloatingCapsuleBottomBar
 import com.example.ui.components.MainTab
 import com.example.ui.components.StitchIcons
@@ -97,13 +103,11 @@ import com.example.ui.screens.IncomeEntryScreen
 import com.example.ui.screens.InvoiceEditorScreen
 import com.example.ui.theme.FawateeriTheme
 import com.example.ui.theme.FawateeriThemeExtras
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
@@ -175,27 +179,190 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 @Composable
 private fun FawateeriRoot() {
-    val auth = Firebase.auth
-    val initialIdentity = remember(auth) {
-        auth.currentUser?.let { AuthIdentity(uid = it.uid, email = it.email) }
+    val hostViewModel: WorkspaceSessionHostViewModel = viewModel()
+    LaunchedEffect(hostViewModel) {
+        hostViewModel.ensureStarted()
     }
-    val authIdentityFlow = remember(auth) {
-        auth.authStateFlow().map { user ->
-            user?.let { AuthIdentity(uid = it.uid, email = it.email) }
+
+    val routeState by hostViewModel.routeState.collectAsStateWithLifecycle()
+    val transferUiState by hostViewModel.transferUiState.collectAsStateWithLifecycle()
+    val hasTransferableGuestData by hostViewModel.hasTransferableGuestData.collectAsStateWithLifecycle()
+
+    when (val state = routeState) {
+        WorkspaceRouteState.Loading -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.testTag("workspace_loading_indicator"),
+                )
+            }
+        }
+
+        WorkspaceRouteState.WelcomeChoice -> {
+            AuthScreen(
+                onAuthSuccess = {},
+                onContinueAsGuest = hostViewModel::continueAsGuest,
+                onBeginGoogleSignInAction = hostViewModel::beginExplicitSignInAction,
+                isGoogleSignInActionStillCurrent = hostViewModel::isSignInActionStillCurrent,
+                onExplicitGoogleAuthSuccess = hostViewModel::onExplicitGoogleSignInSuccess,
+            )
+        }
+
+        is WorkspaceRouteState.Active -> {
+            key(state.sessionKey) {
+                FawateeriWorkspaceShell(
+                    hostViewModel = hostViewModel,
+                    activeWorkspace = state,
+                    hasTransferableGuestData = hasTransferableGuestData,
+                )
+            }
         }
     }
-    FawateeriSessionRoot(
-        authIdentityFlow = authIdentityFlow,
-        initialIdentity = initialIdentity,
-        unauthenticatedContent = { AuthScreen(onAuthSuccess = {}) },
-        authenticatedContent = { sessionKey, identity ->
-            FawateeriAuthenticatedShell(
-                sessionKey = sessionKey,
-                currentUserId = identity.uid,
-                userEmail = identity.email,
-            )
-        },
+
+    GuestTransferDialogs(
+        transferUiState = transferUiState,
+        onConfirm = hostViewModel::confirmGuestTransfer,
+        onDecline = hostViewModel::declineGuestTransfer,
+        onCancel = hostViewModel::cancelGuestTransfer,
+        onDismissResult = hostViewModel::dismissTransferResult,
     )
+}
+
+@Composable
+private fun GuestTransferDialogs(
+    transferUiState: GuestTransferUiState,
+    onConfirm: () -> Unit,
+    onDecline: () -> Unit,
+    onCancel: () -> Unit,
+    onDismissResult: () -> Unit,
+) {
+    when (transferUiState) {
+        GuestTransferUiState.Hidden -> Unit
+
+        is GuestTransferUiState.ConsentPrompt -> {
+            AlertDialog(
+                onDismissRequest = onDecline,
+                title = {
+                    Text(
+                        text = stringResource(R.string.guest_transfer_dialog_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.testTag("guest_transfer_dialog_title"),
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(
+                            R.string.guest_transfer_dialog_body,
+                            transferUiState.summary.invoiceCount,
+                            transferUiState.summary.incomeCount,
+                            transferUiState.summary.receiptCount,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("guest_transfer_dialog_body"),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_guest_transfer_button"),
+                    ) {
+                        Text(text = stringResource(R.string.guest_transfer_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = onDecline,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("decline_guest_transfer_button"),
+                    ) {
+                        Text(text = stringResource(R.string.guest_transfer_later))
+                    }
+                },
+                modifier = Modifier.testTag("guest_transfer_consent_dialog"),
+            )
+        }
+
+        is GuestTransferUiState.Transferring -> {
+            val total = transferUiState.progress.totalItems.coerceAtLeast(1)
+            val completed = transferUiState.progress.completedItems.coerceIn(0, total)
+            AlertDialog(
+                onDismissRequest = {},
+                title = {
+                    Text(
+                        text = stringResource(R.string.guest_transfer_progress_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LinearProgressIndicator(
+                            progress = { completed.toFloat() / total.toFloat() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.guest_transfer_progress_counts,
+                                completed,
+                                total,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("cancel_guest_transfer_button"),
+                    ) {
+                        Text(text = stringResource(R.string.guest_transfer_cancel))
+                    }
+                },
+                modifier = Modifier.testTag("guest_transfer_progress_dialog"),
+            )
+        }
+
+        is GuestTransferUiState.ResultBanner -> {
+            AlertDialog(
+                onDismissRequest = onDismissResult,
+                title = {
+                    Text(
+                        text = stringResource(R.string.guest_transfer_result_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
+                text = {
+                    Text(
+                        text = transferUiState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag("guest_transfer_result_message"),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = onDismissResult,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("dismiss_guest_transfer_result_button"),
+                    ) {
+                        Text(text = stringResource(R.string.guest_transfer_ok))
+                    }
+                },
+                modifier = Modifier.testTag("guest_transfer_result_dialog"),
+            )
+        }
+    }
 }
 
 @Composable
@@ -245,43 +412,47 @@ internal fun FawateeriSessionRoot(
 }
 
 @Composable
-private fun FawateeriAuthenticatedShell(
-    sessionKey: String,
-    currentUserId: String,
-    userEmail: String?,
+private fun FawateeriWorkspaceShell(
+    hostViewModel: WorkspaceSessionHostViewModel,
+    activeWorkspace: WorkspaceRouteState.Active,
+    hasTransferableGuestData: Boolean,
 ) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val viewModel: FawateeriViewModel = viewModel(
-        key = sessionKey,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                FawateeriViewModel(FawateeriRepository(db), currentUserId)
-            }
-        },
-    )
+    val sessionKey = activeWorkspace.sessionKey
+    val receiptOwnerScopeId = activeWorkspace.accountUid ?: activeWorkspace.workspaceId
 
-    // Invalidate & cancel session resources immediately on sign-out or account switch,
-    // while keeping ViewModel alive across Activity configuration changes.
-    DisposableEffect(sessionKey, viewModel) {
-        onDispose {
-            if (activity?.isChangingConfigurations != true) {
-                viewModel.invalidateSession()
+    // R4: Obtain a real ViewModelStore managed by hostViewModel.storeRegistry so this workspace's
+    // FawateeriViewModel survives Activity rotation while immediately calling store.clear() on switch/sign-out.
+    val viewModel = remember(sessionKey, hostViewModel) {
+        val store: ViewModelStore = hostViewModel.storeRegistry.getOrCreate(sessionKey)
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore: ViewModelStore = store
+        }
+        val factory = viewModelFactory {
+            initializer {
+                val ledgerRepository = hostViewModel.getOrCreateLedgerRepository(
+                    isGuest = activeWorkspace.isGuest,
+                )
+                FawateeriViewModel(
+                    ledgerRepository = ledgerRepository,
+                    workspaceId = activeWorkspace.workspaceId,
+                    accountUid = activeWorkspace.accountUid,
+                    isGuest = activeWorkspace.isGuest,
+                )
             }
         }
+        ViewModelProvider(owner, factory)[sessionKey, FawateeriViewModel::class.java]
     }
 
     // Re-evaluate local day/week/month boundaries on foreground resume and local midnight rollover (A09).
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshTimeBoundary()
+        if (!activeWorkspace.isGuest) {
+            viewModel.retrySyncNow()
+        }
     }
     LaunchedEffect(sessionKey, viewModel) {
         while (true) {
@@ -293,12 +464,14 @@ private fun FawateeriAuthenticatedShell(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val activeRoute by viewModel.activeRoute.collectAsStateWithLifecycle()
     val invoiceEditorDraft by viewModel.invoiceEditorDraft.collectAsStateWithLifecycle()
     val incomeEntryDraft by viewModel.incomeEntryDraft.collectAsStateWithLifecycle()
     val pendingCreateConflict by viewModel.pendingCreateConflict.collectAsStateWithLifecycle()
     val pendingCreateConflictState by viewModel.pendingCreateConflictState.collectAsStateWithLifecycle()
     val pendingIncomeStatusState by viewModel.pendingIncomeStatusState.collectAsStateWithLifecycle()
+    val hostEvent by hostViewModel.hostEvents.collectAsStateWithLifecycle()
     val snackbarHostState = remember(sessionKey) { SnackbarHostState() }
 
     LaunchedEffect(sessionKey, viewModel) {
@@ -307,14 +480,65 @@ private fun FawateeriAuthenticatedShell(
         }
     }
 
+    LaunchedEffect(hostEvent) {
+        val msg = hostEvent ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        hostViewModel.consumeHostEvent()
+    }
+
+    val syncStatusLabel: String? = if (activeWorkspace.isGuest) {
+        null
+    } else {
+        when (syncStatus.badge) {
+            AccountSyncBadgeState.SYNCED -> stringResource(R.string.sync_status_synced)
+            AccountSyncBadgeState.SYNCING -> stringResource(R.string.sync_status_syncing)
+            AccountSyncBadgeState.PENDING_OFFLINE -> syncStatus.message ?: stringResource(R.string.sync_status_pending)
+            AccountSyncBadgeState.CONFLICT -> syncStatus.message ?: stringResource(R.string.sync_status_conflict)
+            AccountSyncBadgeState.ERROR_RETRYABLE -> syncStatus.message ?: stringResource(R.string.sync_status_pending)
+            AccountSyncBadgeState.LOCAL_ONLY_GUEST,
+            AccountSyncBadgeState.PAUSED_SIGNED_OUT,
+            -> null
+        }
+    }
+
+    val canRetrySync = !activeWorkspace.isGuest && (
+        syncStatus.pendingCount > 0 ||
+            syncStatus.badge == AccountSyncBadgeState.PENDING_OFFLINE ||
+            syncStatus.badge == AccountSyncBadgeState.ERROR_RETRYABLE ||
+            syncStatus.badge == AccountSyncBadgeState.CONFLICT
+        )
+
     val onSignOut: () -> Unit = {
         viewModel.invalidateSession()
-        signOutUser(credentialManager = credentialManager, scope = scope)
+        hostViewModel.prepareSignOut {
+            signOutUser(credentialManager = credentialManager, scope = scope)
+        }
+    }
+
+    val onSignInForSyncFromGuest: () -> Unit = {
+        val actionToken = hostViewModel.beginExplicitSignInAction()
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                hostViewModel.onExplicitGoogleSignInSuccess(actionToken)
+            },
+            onAuthError = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            scope = scope,
+            onAuthCancelled = {
+                // Keep Guest mode active with zero transfer on cancellation.
+            },
+            isActionStillActive = {
+                hostViewModel.isSignInActionStillCurrent(actionToken)
+            },
+        )
     }
 
     FawateeriAuthenticatedShellContent(
         sessionKey = sessionKey,
-        userEmail = userEmail,
+        userEmail = activeWorkspace.userEmail,
         uiState = uiState,
         isSaving = isSaving,
         pendingCreateConflict = pendingCreateConflict,
@@ -348,11 +572,14 @@ private fun FawateeriAuthenticatedShell(
                 submittedDraftVersion = activeDraft?.draftVersion ?: 0L,
                 onCommittedReceiptCleanup = { oldCommittedRef, newCommittedRef ->
                     if (!oldCommittedRef.isNullOrBlank() && oldCommittedRef != newCommittedRef) {
-                        ReceiptAttachmentStore.deleteLocalReceiptIfOwned(
-                            filesDir = context.filesDir,
-                            uid = currentUserId,
-                            rawRef = oldCommittedRef,
-                        )
+                        scope.launch {
+                            // R1: Custody-checked deletion only when unreferenced in Room & outbox & transfer.
+                            hostViewModel.receiptCustody.deleteIfUnreferenced(
+                                workspaceId = activeWorkspace.workspaceId,
+                                ownerScopeId = receiptOwnerScopeId,
+                                receiptRef = oldCommittedRef,
+                            )
+                        }
                     }
                 },
                 onComplete = onComplete,
@@ -367,11 +594,13 @@ private fun FawateeriAuthenticatedShell(
                 submittedDraftVersion = activeDraft?.draftVersion ?: 0L,
                 onDeletedReceiptCleanup = { committedRef ->
                     if (!committedRef.isNullOrBlank()) {
-                        ReceiptAttachmentStore.deleteLocalReceiptIfOwned(
-                            filesDir = context.filesDir,
-                            uid = currentUserId,
-                            rawRef = committedRef,
-                        )
+                        scope.launch {
+                            hostViewModel.receiptCustody.deleteIfUnreferenced(
+                                workspaceId = activeWorkspace.workspaceId,
+                                ownerScopeId = receiptOwnerScopeId,
+                                receiptRef = committedRef,
+                            )
+                        }
                     }
                 },
                 onComplete = onComplete,
@@ -394,7 +623,7 @@ private fun FawateeriAuthenticatedShell(
         onDeleteIncome = { incomeId ->
             viewModel.deleteIncome(incomeId = incomeId)
         },
-        currentUserId = currentUserId,
+        currentUserId = receiptOwnerScopeId,
         externalRoute = activeRoute,
         externalInvoiceDraft = invoiceEditorDraft,
         externalIncomeDraft = incomeEntryDraft,
@@ -409,20 +638,27 @@ private fun FawateeriAuthenticatedShell(
         onBackFromInvoiceEditor = {
             val draft = viewModel.invoiceEditorDraft.value
             val hasPendingCreate = viewModel.currentPendingCreateOperation() != null
-            if (draft != null && !hasPendingCreate) {
+            val hasActiveOperation = viewModel.isSaving.value || viewModel.activeOperationOwner.value != null
+            viewModel.navigateBackFromInvoiceEditor()
+            if (draft != null && !hasPendingCreate && !hasActiveOperation) {
                 val staged = draft.stagedReceiptRef
                 if (!staged.isNullOrBlank() && staged != draft.committedReceiptRef) {
-                    ReceiptAttachmentStore.deleteLocalReceiptIfOwned(
-                        filesDir = context.filesDir,
-                        uid = currentUserId,
-                        rawRef = staged,
-                    )
+                    scope.launch {
+                        // R1: Never delete staged bytes while still held by any invoice, draft, outbox, or transfer.
+                        hostViewModel.receiptCustody.deleteIfUnreferenced(
+                            workspaceId = activeWorkspace.workspaceId,
+                            ownerScopeId = receiptOwnerScopeId,
+                            receiptRef = staged,
+                        )
+                    }
                 }
             }
-            viewModel.navigateBackFromInvoiceEditor()
         },
         onOpenConflictedSavedInvoice = { invoiceId ->
             viewModel.openConflictedSavedInvoice(invoiceId)
+        },
+        onRestoreOriginalPendingCreate = {
+            viewModel.restoreOriginalPendingCreateDraft()
         },
         onOpenIncomeEntry = viewModel::openIncomeEntry,
         onUpdateIncomeAmount = viewModel::updateIncomeDraftAmount,
@@ -434,6 +670,9 @@ private fun FawateeriAuthenticatedShell(
         onResolvePendingIncomeConflict = {
             viewModel.resolvePendingIncomeConflictAsNew()
         },
+        onRestoreOriginalPendingIncome = {
+            viewModel.restoreOriginalPendingIncomeDraft()
+        },
         onDeleteIncomeTarget = { target ->
             viewModel.deleteIncome(
                 incomeId = target.incomeId,
@@ -441,12 +680,34 @@ private fun FawateeriAuthenticatedShell(
             )
         },
         onStageReceiptPhoto = { uri ->
-            ReceiptAttachmentStore.stagePickedImage(context, currentUserId, uri)
+            // Invoked strictly inside Dispatchers.IO by InvoiceEditorScreen (R1).
+            runBlocking {
+                hostViewModel.receiptCustody.stagePickedImage(
+                    context = context,
+                    workspaceId = activeWorkspace.workspaceId,
+                    ownerScopeId = receiptOwnerScopeId,
+                    sourceUri = uri,
+                    ownerRecordId = viewModel.invoiceEditorDraft.value?.editingInvoiceId,
+                )
+            }
         },
         onDiscardStagedReceipt = { ref ->
-            ReceiptAttachmentStore.deleteLocalReceiptIfOwned(context.filesDir, currentUserId, ref)
+            scope.launch {
+                hostViewModel.receiptCustody.deleteIfUnreferenced(
+                    workspaceId = activeWorkspace.workspaceId,
+                    ownerScopeId = receiptOwnerScopeId,
+                    receiptRef = ref,
+                )
+            }
         },
         currentTimeMsProvider = viewModel::currentTimeMs,
+        isGuestMode = activeWorkspace.isGuest,
+        syncStatusLabel = syncStatusLabel,
+        canRetrySync = canRetrySync,
+        hasPendingGuestTransfer = !activeWorkspace.isGuest && hasTransferableGuestData,
+        onSignInForSyncClick = if (activeWorkspace.isGuest) onSignInForSyncFromGuest else null,
+        onRetrySyncClick = if (!activeWorkspace.isGuest) viewModel::retrySyncNow else null,
+        onOpenGuestTransferClick = if (!activeWorkspace.isGuest) hostViewModel::openGuestTransferPromptIfAvailable else null,
     )
 }
 
@@ -498,16 +759,25 @@ internal fun FawateeriAuthenticatedShellContent(
     onUpdateInvoiceDraft: ((String, (InvoiceEditorDraftState) -> InvoiceEditorDraftState) -> Unit)? = null,
     onBackFromInvoiceEditor: (() -> Unit)? = null,
     onOpenConflictedSavedInvoice: ((String?) -> Unit)? = null,
+    onRestoreOriginalPendingCreate: (() -> Unit)? = null,
     onOpenIncomeEntry: ((CyclePeriod) -> Unit)? = null,
     onUpdateIncomeAmount: ((String) -> Unit)? = null,
     onUpdateIncomePeriod: ((CyclePeriod) -> Unit)? = null,
     onBackFromIncomeEntry: (() -> Unit)? = null,
     onRetryPendingIncomePeriodOnly: (() -> Unit)? = null,
     onResolvePendingIncomeConflict: (() -> Unit)? = null,
+    onRestoreOriginalPendingIncome: (() -> Unit)? = null,
     onDeleteIncomeTarget: ((IncomeDeleteTarget) -> Unit)? = null,
     onStageReceiptPhoto: ((Uri) -> Result<String>)? = null,
     onDiscardStagedReceipt: ((String) -> Unit)? = null,
     currentTimeMsProvider: () -> Long = { System.currentTimeMillis() },
+    isGuestMode: Boolean = false,
+    syncStatusLabel: String? = null,
+    canRetrySync: Boolean = false,
+    hasPendingGuestTransfer: Boolean = false,
+    onSignInForSyncClick: (() -> Unit)? = null,
+    onRetrySyncClick: (() -> Unit)? = null,
+    onOpenGuestTransferClick: (() -> Unit)? = null,
 ) {
     val extras = FawateeriThemeExtras.colors
     val useExternalNavigation = externalRoute != null
@@ -522,7 +792,6 @@ internal fun FawateeriAuthenticatedShellContent(
         lastVerifiedDashboardData = uiState.data
     }
 
-    // Prevent any stale completion callback from an older auth session navigating a new session.
     val sessionActiveRef = remember(sessionKey) { AtomicBoolean(true) }
     DisposableEffect(sessionKey) {
         onDispose { sessionActiveRef.set(false) }
@@ -602,6 +871,14 @@ internal fun FawateeriAuthenticatedShellContent(
                                                 effectiveConflictUiState.confirmedExistingInvoiceId
                                             )
                                         }
+                                    } else {
+                                        null
+                                    },
+                                    onRestoreOriginalDraft = if (
+                                        effectiveConflictUiState.canRetryOriginalImmutable &&
+                                        onRestoreOriginalPendingCreate != null
+                                    ) {
+                                        onRestoreOriginalPendingCreate
                                     } else {
                                         null
                                     },
@@ -737,6 +1014,7 @@ internal fun FawateeriAuthenticatedShellContent(
                                     onPeriodChanged = onUpdateIncomePeriod,
                                     onRetryPeriodOnly = onRetryPendingIncomePeriodOnly,
                                     onResolveConflictAsNew = onResolvePendingIncomeConflict,
+                                    onRestoreOriginalIncome = onRestoreOriginalPendingIncome,
                                     onDeleteIncomeTarget = onDeleteIncomeTarget,
                                     currentTimeMsProvider = currentTimeMsProvider,
                                 )
@@ -893,6 +1171,13 @@ internal fun FawateeriAuthenticatedShellContent(
                                                         }
                                                     },
                                                     onSignOutClick = onSignOut,
+                                                    isGuestMode = isGuestMode,
+                                                    syncStatusLabel = syncStatusLabel,
+                                                    canRetrySync = canRetrySync,
+                                                    hasPendingGuestTransfer = hasPendingGuestTransfer,
+                                                    onSignInForSyncClick = onSignInForSyncClick,
+                                                    onRetrySyncClick = onRetrySyncClick,
+                                                    onOpenGuestTransferClick = onOpenGuestTransferClick,
                                                 )
 
                                                 MainTab.ANALYTICS -> AnalyticsScreen(
@@ -1053,6 +1338,7 @@ private fun PendingCreateConflictBanner(
     conflict: PendingCreateConflictUiState,
     onOpenSavedInvoice: (() -> Unit)?,
     onStartNewInvoice: () -> Unit,
+    onRestoreOriginalDraft: (() -> Unit)? = null,
 ) {
     val extras = FawateeriThemeExtras.colors
     Surface(
@@ -1082,6 +1368,20 @@ private fun PendingCreateConflictBanner(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onRestoreOriginalDraft != null) {
+                    TextButton(
+                        onClick = onRestoreOriginalDraft,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("restore_original_invoice_draft_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.conflict_restore_original_invoice),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
                 if (onOpenSavedInvoice != null) {
                     TextButton(
                         onClick = onOpenSavedInvoice,

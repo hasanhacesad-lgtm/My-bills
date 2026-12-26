@@ -96,6 +96,7 @@ fun IncomeEntryScreen(
     onPeriodChanged: ((CyclePeriod) -> Unit)? = null,
     onRetryPeriodOnly: (() -> Unit)? = null,
     onResolveConflictAsNew: (() -> Unit)? = null,
+    onRestoreOriginalIncome: (() -> Unit)? = null,
     onDeleteIncomeTarget: ((IncomeDeleteTarget) -> Unit)? = null,
     currentTimeMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -197,6 +198,21 @@ fun IncomeEntryScreen(
                                     text = stringResource(R.string.income_retry_period_action),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        if (pendingIncomeStatus.canRestoreOriginal && onRestoreOriginalIncome != null) {
+                            TextButton(
+                                onClick = onRestoreOriginalIncome,
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("restore_original_income_draft_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.conflict_restore_original_income),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                         }

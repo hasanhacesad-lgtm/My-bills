@@ -23,7 +23,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +70,13 @@ fun HomeScreen(
     onAddIncomeClick: () -> Unit,
     onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isGuestMode: Boolean = false,
+    syncStatusLabel: String? = null,
+    canRetrySync: Boolean = false,
+    hasPendingGuestTransfer: Boolean = false,
+    onSignInForSyncClick: (() -> Unit)? = null,
+    onRetrySyncClick: (() -> Unit)? = null,
+    onOpenGuestTransferClick: (() -> Unit)? = null,
 ) {
     val extras = FawateeriThemeExtras.colors
     var searchExpanded by rememberSaveable { mutableStateOf(data.searchQuery.isNotEmpty()) }
@@ -138,40 +148,142 @@ fun HomeScreen(
                                 onDismissRequest = { accountMenuExpanded = false },
                                 containerColor = extras.surfacePure,
                             ) {
-                                if (!userEmail.isNullOrBlank()) {
+                                if (isGuestMode) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                text = userEmail,
+                                                text = stringResource(R.string.guest_mode_label),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         },
                                         onClick = { accountMenuExpanded = false },
                                         enabled = false,
+                                        modifier = Modifier.testTag("guest_mode_menu_status"),
+                                    )
+                                    if (onSignInForSyncClick != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = stringResource(R.string.guest_sign_in_for_sync),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.Login,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                accountMenuExpanded = false
+                                                onSignInForSyncClick()
+                                            },
+                                            modifier = Modifier.testTag("guest_sign_in_sync_menu_item"),
+                                        )
+                                    }
+                                } else {
+                                    if (!userEmail.isNullOrBlank()) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = userEmail,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            },
+                                            onClick = { accountMenuExpanded = false },
+                                            enabled = false,
+                                        )
+                                    }
+                                    if (!syncStatusLabel.isNullOrBlank()) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = syncStatusLabel,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            },
+                                            onClick = { accountMenuExpanded = false },
+                                            enabled = false,
+                                            modifier = Modifier.testTag("sync_status_menu_item"),
+                                        )
+                                    }
+                                    if (canRetrySync && onRetrySyncClick != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = stringResource(R.string.sync_retry_now),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CloudSync,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                accountMenuExpanded = false
+                                                onRetrySyncClick()
+                                            },
+                                            modifier = Modifier.testTag("retry_sync_menu_item"),
+                                        )
+                                    }
+                                    if (hasPendingGuestTransfer && onOpenGuestTransferClick != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = stringResource(R.string.guest_transfer_menu_action),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DriveFileMove,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                accountMenuExpanded = false
+                                                onOpenGuestTransferClick()
+                                            },
+                                            modifier = Modifier.testTag("open_guest_transfer_menu_item"),
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.account_sign_out),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        onClick = {
+                                            accountMenuExpanded = false
+                                            onSignOutClick()
+                                        },
+                                        modifier = Modifier.testTag("account_sign_out_menu_item"),
                                     )
                                 }
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(R.string.account_sign_out),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
-                                    onClick = {
-                                        accountMenuExpanded = false
-                                        onSignOutClick()
-                                    },
-                                )
                             }
                         }
                     }

@@ -102,15 +102,20 @@ fun onGoogleSignInClicked(
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
+    isActionStillActive: () -> Boolean = { true },
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("تعذر فتح تسجيل الدخول بدون نشاط نشط.")
+        if (isActionStillActive()) {
+            onAuthError("تعذر فتح تسجيل الدخول بدون نشاط نشط.")
+        }
         return
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("إعدادات تسجيل الدخول عبر Google غير مكتملة.")
+        if (isActionStillActive()) {
+            onAuthError("إعدادات تسجيل الدخول عبر Google غير مكتملة.")
+        }
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -121,23 +126,30 @@ fun onGoogleSignInClicked(
     scope.launch {
         try {
             val credential = credentialManager.getCredential(activity, request).credential
+            if (!isActionStillActive()) return@launch
             if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                 Firebase.auth.signInWithCredential(
                     GoogleAuthProvider.getCredential(idToken, null)
                 ).await()
-                onAuthSuccess()
-            } else {
+                if (isActionStillActive()) {
+                    onAuthSuccess()
+                }
+            } else if (isActionStillActive()) {
                 onAuthError("نوع بيانات الاعتماد غير متوقع.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled (${e::class.java.simpleName})")
-            onAuthCancelled()
+            if (isActionStillActive()) {
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed (${e::class.java.simpleName})")
-            onAuthError("فشل تسجيل الدخول عبر Google. تحقق من الاتصال وحاول مرة أخرى.")
+            if (isActionStillActive()) {
+                onAuthError("فشل تسجيل الدخول عبر Google. تحقق من الاتصال وحاول مرة أخرى.")
+            }
         }
     }
 }

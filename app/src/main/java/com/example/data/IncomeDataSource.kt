@@ -78,6 +78,37 @@ interface IncomeDataSource {
     ): Boolean
 
     /**
+     * Atomically creates `/users/{uid}/incomes/{incomeId}` WITHOUT modifying `/users/{uid}.selectedPeriod`.
+     * Used strictly for explicitly consented historical Guest-to-Account transfer so importing
+     * older guest incomes never overwrites the target account's active cycle preference.
+     */
+    suspend fun commitHistoricalIncomeOnly(
+        uid: String,
+        incomeId: String,
+        incomePayload: Map<String, Any>,
+        verifyBeforeCommit: (existingIncome: RawDocument?) -> Boolean,
+    ): Boolean {
+        val current = getIncomeResult(uid, incomeId, fromServer = true)
+        if (current.isFromCache || current.hasPendingWrites) {
+            throw InvoiceAuthoritativeReadException("تعذر التحقق من سجل الدخل التاريخي على الخادم؛ حاول مرة أخرى.")
+        }
+        val shouldWrite = verifyBeforeCommit(current.document)
+        if (shouldWrite) {
+            val existingProfile = getUserProfileResult(uid, fromServer = true)
+            val fallbackPeriod = CyclePeriod.fromWire(existingProfile.document?.data?.get("selectedPeriod") as? String)
+            commitIncomeAndPeriodAtomic(
+                uid = uid,
+                incomeId = incomeId,
+                incomePayload = incomePayload,
+                period = fallbackPeriod,
+                buildInitialProfile = { p -> FawateeriRepository.buildInitialProfilePayload(uid, p) },
+                verifyBeforeCommit = verifyBeforeCommit,
+            )
+        }
+        return shouldWrite
+    }
+
+    /**
      * Compare-and-set atomic delete for `/users/{uid}/incomes/{incomeId}`.
      * Reads the current server document inside a transaction and invokes [verifyBeforeDelete]
      * before executing the delete.
@@ -285,6 +316,33 @@ class FirestoreIncomeDataSource(
                 )
             } else {
                 transaction.set(profRef, buildInitialProfile(period))
+            }
+            shouldWriteIncome
+        }.await()
+    }
+
+    override suspend fun commitHistoricalIncomeOnly(
+        uid: String,
+        incomeId: String,
+        incomePayload: Map<String, Any>,
+        verifyBeforeCommit: (existingIncome: RawDocument?) -> Boolean,
+    ): Boolean {
+        val incRef = incomeDocument(uid, incomeId)
+        return db.runTransaction { transaction ->
+            val existingIncSnap = transaction.get(incRef)
+            val existingIncDoc = if (existingIncSnap.exists()) {
+                RawDocument(
+                    id = existingIncSnap.id,
+                    data = existingIncSnap.getData(DocumentSnapshot.ServerTimestampBehavior.NONE).orEmpty(),
+                    isFromCache = existingIncSnap.metadata.isFromCache,
+                    hasPendingWrites = existingIncSnap.metadata.hasPendingWrites(),
+                )
+            } else {
+                null
+            }
+            val shouldWriteIncome = verifyBeforeCommit(existingIncDoc)
+            if (shouldWriteIncome) {
+                transaction.set(incRef, incomePayload)
             }
             shouldWriteIncome
         }.await()
